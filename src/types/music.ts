@@ -35,6 +35,12 @@ export interface SoundPreset {
   category: SoundCategory;
   categoryLabel: string;
   engine: SynthEngineType;
+  /** Exact General MIDI SoundFont instrument name for smplr real studio samples */
+  soundfontName: string;
+  /** Use SplendidGrandPiano multi-velocity concert Steinway samples */
+  useSplendidPiano?: boolean;
+  /** Route nylon guitar sample through authentic mahogany soprano ukulele body EQ */
+  ukuleleBodyEq?: boolean;
   gmProgram: number; // General MIDI program (0-127)
   description: string;
   brightness: number; // 0-1

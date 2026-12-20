@@ -24,6 +24,7 @@ interface StudioTopBarProps {
   onTogglePlay: () => void;
   onClear: () => void;
   soundPreset: SoundPreset;
+  isSoundLoading?: boolean;
   onOpenSounds: () => void;
   targetInstrument: TargetInstrument;
   onSelectTargetInstrument: (id: TargetInstrumentId) => void;
@@ -44,6 +45,7 @@ export function StudioTopBar({
   onTogglePlay,
   onClear,
   soundPreset,
+  isSoundLoading,
   onOpenSounds,
   targetInstrument,
   onSelectTargetInstrument,
@@ -139,7 +141,9 @@ export function StudioTopBar({
           title="Choisir le son joué par le clavier (piano, guitare, ukulélé, violon...)"
         >
           <Volume2 className="w-3.5 h-3.5 text-[#F5A642] shrink-0" />
-          <span className="max-w-[130px] truncate">Son : {soundPreset.name}</span>
+          <span className="max-w-[150px] truncate">
+            {isSoundLoading ? `Chargement ${soundPreset.name}…` : `Son : ${soundPreset.name}`}
+          </span>
           <ChevronDown className="w-3.5 h-3.5 text-[#F5A642]/70 shrink-0" />
         </button>
 

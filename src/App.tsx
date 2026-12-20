@@ -18,6 +18,7 @@ import {
   buildTabNotesFromMidi,
   createId,
   detectChordName,
+  fitMidiToInstrument,
   remapMeasuresToInstrument,
 } from './engine/tabMapper';
 import { StudioTopBar } from './components/StudioTopBar';
@@ -53,7 +54,7 @@ const AZERTY_KEY_MAP: Record<string, number> = {
 function createStarterFingerstyleSong(): SongProject {
   return {
     id: 'starter-uku-fingerstyle',
-    title: 'Fingerstyle Ukulélé Live',
+    title: 'Fingerstyle Ukulélé (C - G - Am - F)',
     artist: '',
     album: '',
     tabAuthor: 'MicroTab',
@@ -66,27 +67,31 @@ function createStarterFingerstyleSong(): SongProject {
       {
         id: 'sm1',
         beats: [
-          { id: 'sb1', duration: 1, isRest: false, notes: [{ id: 'sn1', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 48, techniques: {} }] },
-          { id: 'sb2', duration: 1, isRest: false, notes: [{ id: 'sn2', string: 4, fret: 3, midi: 70, originalMidi: 70, velocity: 52, techniques: {} }] },
-          { id: 'sb3', duration: 1, isRest: false, notes: [{ id: 'sn3', string: 3, fret: 3, midi: 63, originalMidi: 63, velocity: 86, techniques: {} }] },
-          { id: 'sb4', duration: 1, isRest: false, notes: [{ id: 'sn4', string: 2, fret: 3, midi: 67, originalMidi: 67, velocity: 88, techniques: {} }] },
-          { id: 'sb5', duration: 1, isRest: false, notes: [{ id: 'sn5', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 48, techniques: {} }] },
-          { id: 'sb6', duration: 1, isRest: false, notes: [{ id: 'sn6', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 50, techniques: {} }] },
-          { id: 'sb7', duration: 1, isRest: false, notes: [{ id: 'sn7', string: 3, fret: 5, midi: 65, originalMidi: 65, velocity: 118, techniques: {} }] },
-          { id: 'sb8', duration: 1, isRest: false, notes: [{ id: 'sn8', string: 1, fret: 5, midi: 74, originalMidi: 74, velocity: 120, techniques: {} }] },
+          // C major arpeggio: C4(60) - E4(64) - G4(67) - C5(72)
+          { id: 'sb1', duration: 1, isRest: false, chordLabel: 'C', notes: [{ id: 'sn1', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
+          { id: 'sb2', duration: 1, isRest: false, notes: [{ id: 'sn2', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 84, techniques: {} }] },
+          { id: 'sb3', duration: 1, isRest: false, notes: [{ id: 'sn3', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 88, techniques: {} }] },
+          { id: 'sb4', duration: 1, isRest: false, notes: [{ id: 'sn4', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
+          // G major arpeggio: D4(62) - G4(67) - B4(71) - G4(67)
+          { id: 'sb5', duration: 1, isRest: false, chordLabel: 'G', notes: [{ id: 'sn5', string: 3, fret: 2, midi: 62, originalMidi: 62, velocity: 54, techniques: {} }] },
+          { id: 'sb6', duration: 1, isRest: false, notes: [{ id: 'sn6', string: 2, fret: 3, midi: 67, originalMidi: 67, velocity: 86, techniques: {} }] },
+          { id: 'sb7', duration: 1, isRest: false, notes: [{ id: 'sn7', string: 1, fret: 2, midi: 71, originalMidi: 71, velocity: 116, techniques: {} }] },
+          { id: 'sb8', duration: 1, isRest: false, notes: [{ id: 'sn8', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 82, techniques: {} }] },
         ],
       },
       {
         id: 'sm2',
         beats: [
-          { id: 'sb9', duration: 1, isRest: false, notes: [{ id: 'sn9', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 48, techniques: {} }] },
-          { id: 'sb10', duration: 1, isRest: false, notes: [{ id: 'sn10', string: 4, fret: 3, midi: 70, originalMidi: 70, velocity: 50, techniques: {} }] },
-          { id: 'sb11', duration: 1, isRest: false, notes: [{ id: 'sn11', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 88, techniques: {} }] },
-          { id: 'sb12', duration: 1, isRest: false, notes: [{ id: 'sn12', string: 3, fret: 3, midi: 63, originalMidi: 63, velocity: 86, techniques: {} }] },
-          { id: 'sb13', duration: 1, isRest: false, notes: [{ id: 'sn13', string: 1, fret: 5, midi: 74, originalMidi: 74, velocity: 88, techniques: {} }] },
-          { id: 'sb14', duration: 1, isRest: false, notes: [{ id: 'sn14', string: 2, fret: 2, midi: 66, originalMidi: 66, velocity: 86, techniques: {} }] },
-          { id: 'sb15', duration: 1, isRest: false, notes: [{ id: 'sn15', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 50, techniques: {} }] },
-          { id: 'sb16', duration: 1, isRest: false, notes: [{ id: 'sn16', string: 1, fret: 2, midi: 71, originalMidi: 71, velocity: 118, techniques: {} }] },
+          // Am arpeggio: C4(60) - E4(64) - A4(69) - C5(72)
+          { id: 'sb9', duration: 1, isRest: false, chordLabel: 'Am', notes: [{ id: 'sn9', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
+          { id: 'sb10', duration: 1, isRest: false, notes: [{ id: 'sn10', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 86, techniques: {} }] },
+          { id: 'sb11', duration: 1, isRest: false, notes: [{ id: 'sn11', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 90, techniques: {} }] },
+          { id: 'sb12', duration: 1, isRest: false, notes: [{ id: 'sn12', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
+          // F major arpeggio: C4(60) - F4(65) - A4(69) - C5(72)
+          { id: 'sb13', duration: 1, isRest: false, chordLabel: 'F', notes: [{ id: 'sn13', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 54, techniques: {} }] },
+          { id: 'sb14', duration: 1, isRest: false, notes: [{ id: 'sn14', string: 2, fret: 1, midi: 65, originalMidi: 65, velocity: 88, techniques: {} }] },
+          { id: 'sb15', duration: 1, isRest: false, notes: [{ id: 'sn15', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 86, techniques: {} }] },
+          { id: 'sb16', duration: 1, isRest: false, notes: [{ id: 'sn16', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
         ],
       },
     ],
@@ -143,8 +148,9 @@ export default function App() {
   const [baseOctave, setBaseOctave] = useState(4); // C4..C6 fits ukulele & guitar treble right away
   const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(1); // 1/8 fingerstyle default
   const [pressedKeys, setPressedKeys] = useState<Map<number, number>>(new Map());
-  const [masterVolume, setMasterVolume] = useState(0.84);
-  const [reverbMix, setReverbMix] = useState(0.24);
+  const [masterVolume, setMasterVolume] = useState(0.86);
+  const [reverbMix, setReverbMix] = useState(0.22);
+  const [isSoundLoading, setIsSoundLoading] = useState(false);
 
   // Low-latency refs
   const songRef = useRef(song);
@@ -170,10 +176,28 @@ export default function App() {
     [song.targetInstrumentId]
   );
 
-  // Keep Web Audio synthesizer preset synced
+  // Subscribe to real SoundFont sample loading status
+  useEffect(() => {
+    return audioEngine.subscribeLoading((loading) => setIsSoundLoading(loading));
+  }, []);
+
+  // Keep Web Audio sampler preset synced
   useEffect(() => {
     audioEngine.setPreset(song.soundPresetId);
   }, [song.soundPresetId]);
+
+  // Warm up the active studio SoundFont immediately on the first tap or key anywhere
+  useEffect(() => {
+    const warmUp = () => {
+      void audioEngine.preloadPreset(songRef.current.soundPresetId);
+    };
+    window.addEventListener('pointerdown', warmUp, { once: true, passive: true });
+    window.addEventListener('keydown', warmUp, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', warmUp);
+      window.removeEventListener('keydown', warmUp);
+    };
+  }, []);
 
   // Attempt automatic landscape lock when supported by the browser / Android WebView
   useEffect(() => {
@@ -273,7 +297,10 @@ export default function App() {
 
   const handleKeyDown = useCallback(
     (midi: number, velocity = 86) => {
-      audioEngine.noteOn(midi, velocity);
+      // Play the exact pitch that corresponds to the target instrument's mapped string & fret
+      const inst = getTargetInstrument(songRef.current.targetInstrumentId);
+      const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
+      audioEngine.noteOn(fittedMidi, velocity);
       setPressedKeys((prev) => {
         const next = new Map(prev);
         next.set(midi, velocity);
@@ -281,7 +308,7 @@ export default function App() {
       });
 
       if (isRecordingRef.current) {
-        pendingCaptureRef.current.midis.push(midi);
+        pendingCaptureRef.current.midis.push(fittedMidi);
         pendingCaptureRef.current.velocities.push(velocity);
         if (captureTimerRef.current !== null) {
           window.clearTimeout(captureTimerRef.current);
@@ -293,7 +320,9 @@ export default function App() {
   );
 
   const handleKeyUp = useCallback((midi: number) => {
-    audioEngine.noteOff(midi);
+    const inst = getTargetInstrument(songRef.current.targetInstrumentId);
+    const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
+    audioEngine.noteOff(fittedMidi);
     setPressedKeys((prev) => {
       const next = new Map(prev);
       next.delete(midi);
@@ -535,6 +564,7 @@ export default function App() {
         onTogglePlay={handleTogglePlay}
         onClear={handleClear}
         soundPreset={soundPreset}
+        isSoundLoading={isSoundLoading}
         onOpenSounds={() => setSoundsOpen(true)}
         targetInstrument={targetInstrument}
         onSelectTargetInstrument={handleSelectTargetInstrument}
@@ -612,7 +642,10 @@ export default function App() {
       {soundsOpen && (
         <SoundPickerModal
           selectedSoundId={song.soundPresetId}
-          onSelectSound={(id) => setSong((prev) => ({ ...prev, soundPresetId: id }))}
+          onSelectSound={(id) => {
+            setSong((prev) => ({ ...prev, soundPresetId: id }));
+            void audioEngine.preloadPreset(id);
+          }}
           onAuditionSound={handleAuditionPreset}
           masterVolume={masterVolume}
           onChangeVolume={(val) => {
