@@ -122,15 +122,15 @@ export function LiveTabCanvas({
   })();
 
   const stringCount = instrument.stringCount;
-  const rowHeight = stringCount <= 4 ? 30 : stringCount <= 6 ? 22 : 19;
+  const rowHeight = stringCount <= 4 ? 22 : stringCount <= 6 ? 16 : 14;
   const staffHeight = rowHeight * (stringCount - 1);
 
   return (
     <section
       aria-label="Tablature Live Fingerstyle"
-      className="px-3 sm:px-5 pt-2.5 pb-2 shrink-0 flex flex-col"
+      className="px-2 sm:px-3 pt-1.5 pb-1 shrink-0 flex flex-col"
     >
-      <div className="bg-[#1A1C23] border border-[#2C303C] rounded-2xl px-4 sm:px-5 py-3 flex flex-col gap-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+      <div className="bg-[#1A1C23] border border-[#2C303C] rounded-xl px-3 sm:px-4 py-1.5 flex flex-col gap-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
         {/* Subtle Top Header inside the Live Tab Box */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">

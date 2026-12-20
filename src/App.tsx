@@ -175,6 +175,18 @@ export default function App() {
     audioEngine.setPreset(song.soundPresetId);
   }, [song.soundPresetId]);
 
+  // Attempt automatic landscape lock when supported by the browser / Android WebView
+  useEffect(() => {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (type: string) => Promise<void>;
+    };
+    if (orientation && typeof orientation.lock === 'function') {
+      void orientation.lock('landscape').catch(() => {
+        // Ignored on browsers that require fullscreen or native manifest lock
+      });
+    }
+  }, []);
+
   // Auto-save to localStorage
   useEffect(() => {
     setSavedSongs((prev) => {

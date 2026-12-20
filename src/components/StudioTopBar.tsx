@@ -59,7 +59,7 @@ export function StudioTopBar({
   const [bpmOpen, setBpmOpen] = useState(false);
 
   return (
-    <header className="relative z-30 bg-[#14161C] border-b border-[#242833] px-3 sm:px-5 py-2 flex items-center justify-between gap-2.5 shrink-0">
+    <header className="relative z-30 bg-[#14161C] border-b border-[#242833] px-2.5 sm:px-4 py-1 flex items-center justify-between gap-2 shrink-0">
       {/* Brand Mark matching the warm amber waveform logo in the photo */}
       <div className="flex items-center gap-2 shrink-0 pr-1">
         <svg

@@ -28,11 +28,20 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Préparer le projet Android (Capacitor)
+      - name: Préparer le projet Android (Capacitor) en mode paysage
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap add android
           npx cap sync android
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("android:screenOrientation")) {
+              xml = xml.replace("<activity", "<activity\n            android:screenOrientation=\"sensorLandscape\"");
+              fs.writeFileSync(p, xml, "utf8");
+            }
+          '
 
       - name: Compiler l'APK Android
         working-directory: ./android

@@ -131,21 +131,21 @@ export function TabletPianoKeyboard({
 
   return (
     <section
-      aria-label="Clavier tactile 25 touches avec zones de sensibilité et correspondance des cordes"
-      className="flex-1 min-h-[220px] px-3 sm:px-5 pb-3 pt-1 flex flex-col select-none"
+      aria-label="Clavier tactile 25 touches pleine largeur avec zones de sensibilité et correspondance des cordes"
+      className="flex-1 min-h-[58%] w-full px-0 pb-0 pt-1 flex flex-col select-none relative z-20"
     >
-      {/* Full-Width Dark Bezel Piano Container matching the reference photo */}
-      <div className="relative flex-1 bg-[#0C0D11] rounded-2xl p-[4px] border border-[#252834] shadow-[0_12px_32px_rgba(0,0,0,0.6)] touch-none overflow-hidden">
+      {/* 100% Full-Width Edge-to-Edge Piano Bed */}
+      <div className="relative flex-1 w-full bg-[#090A0D] pt-[2px] border-t border-[#2A2E3A] touch-none overflow-hidden">
         {/* Subtle Horizontal Sensitivity Zone Guide Lines across the keys */}
         {velocitySensitivity === 'height' && (
-          <div className="pointer-events-none absolute inset-x-1 top-0 bottom-0 z-[5]">
+          <div className="pointer-events-none absolute inset-x-0 top-0 bottom-0 z-[5]">
             <div className="absolute inset-x-0 top-[34%] border-t border-dashed border-slate-500/20" />
             <div className="absolute inset-x-0 top-[67%] border-t border-dashed border-slate-500/20" />
           </div>
         )}
 
-        {/* 15 Tall Edge-to-Edge White Keys */}
-        <div className="grid grid-cols-15 gap-[3px] h-full w-full">
+        {/* 15 Full-Width Edge-to-Edge White Keys */}
+        <div className="grid grid-cols-[repeat(15,minmax(0,1fr))] gap-[2px] h-full w-full">
           {whiteKeys.map((k, idx) => {
             const pressedVel = pressedKeys.get(k.midi);
             const isPressed = pressedVel !== undefined;
@@ -232,7 +232,7 @@ export function TabletPianoKeyboard({
         </div>
 
         {/* 10 Sculpted Black Keys */}
-        <div className="pointer-events-none absolute inset-[4px]">
+        <div className="pointer-events-none absolute inset-x-0 top-[2px] bottom-0">
           {blackKeys.map((k) => {
             const pressedVel = pressedKeys.get(k.midi);
             const isPressed = pressedVel !== undefined;
