@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AudioClipTrack,
+  ColorDisplayMode,
+  CustomSamplerInstrument,
+  DrumSettings,
   NoteDurationValue,
   SongProject,
+  SongTrack,
   SoundPreset,
   TabBeat,
-  TabNote,
   TargetInstrumentId,
 } from './types/music';
 import {
+  DRUM_LANES,
+  TRACK_COLORS,
+  buildCustomSamplerPreset,
+  createDefaultDrumSettings,
   getDurationSixteenths,
   getSoundPreset,
   getTargetInstrument,
@@ -19,7 +27,11 @@ import {
   createId,
   detectChordName,
   fitMidiToInstrument,
+  getMeasuresTotalSixteenths,
+  insertBeatAtSixteenthStep,
+  quantizeDurationFromMs,
   remapMeasuresToInstrument,
+  updateBeatDurationInMeasures,
 } from './engine/tabMapper';
 import { StudioTopBar } from './components/StudioTopBar';
 import { LiveTabCanvas } from './components/LiveTabCanvas';
@@ -27,6 +39,9 @@ import { TabletPianoKeyboard } from './components/TabletPianoKeyboard';
 import { SoundPickerModal } from './components/SoundPickerModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { ExportGP5Modal } from './components/ExportGP5Modal';
+import { DrumMachineModal } from './components/DrumMachineModal';
+import { TracksModal } from './components/TracksModal';
+import { MicrophoneModal } from './components/MicrophoneModal';
 
 const STORAGE_KEY = 'microtab_dark_projects_v2';
 
@@ -51,8 +66,76 @@ const AZERTY_KEY_MAP: Record<string, number> = {
   ù: 17,
 };
 
-function createStarterFingerstyleSong(): SongProject {
+function normalizeProject(raw: SongProject): SongProject {
+  const drums: DrumSettings = raw.drums ?? createDefaultDrumSettings();
+  const audioClips: AudioClipTrack[] = Array.isArray(raw.audioClips) ? raw.audioClips : [];
+  const customSamplers: CustomSamplerInstrument[] = Array.isArray(raw.customSamplers)
+    ? raw.customSamplers
+    : [];
+
+  let tracks: SongTrack[];
+  if (Array.isArray(raw.tracks) && raw.tracks.length > 0) {
+    tracks = raw.tracks;
+  } else {
+    const preset = getSoundPreset(raw.soundPresetId);
+    tracks = [
+      {
+        id: 'track_1',
+        name: preset.name.split(' ')[0] || 'Piste 1',
+        soundPresetId: raw.soundPresetId,
+        targetInstrumentId: raw.targetInstrumentId,
+        measures: raw.measures?.length ? raw.measures : [{ id: createId('m'), beats: [] }],
+        muted: false,
+        volume: 0.9,
+        color: TRACK_COLORS[0],
+      },
+    ];
+  }
+
+  const activeTrack = tracks.find((t) => t.id === raw.activeTrackId) ?? tracks[0];
+
   return {
+    ...raw,
+    tracks,
+    activeTrackId: activeTrack.id,
+    audioClips,
+    customSamplers,
+    drums,
+    soundPresetId: activeTrack.soundPresetId,
+    targetInstrumentId: activeTrack.targetInstrumentId,
+    measures: activeTrack.measures,
+  };
+}
+
+function createStarterFingerstyleSong(): SongProject {
+  const starterMeasures = [
+    {
+      id: 'sm1',
+      beats: [
+        { id: 'sb1', duration: 1 as NoteDurationValue, isRest: false, chordLabel: 'C', notes: [{ id: 'sn1', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
+        { id: 'sb2', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn2', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 84, techniques: {} }] },
+        { id: 'sb3', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn3', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 88, techniques: {} }] },
+        { id: 'sb4', duration: 0 as NoteDurationValue, isRest: false, notes: [{ id: 'sn4', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
+        { id: 'sb5', duration: 1 as NoteDurationValue, isRest: false, chordLabel: 'G', notes: [{ id: 'sn5', string: 3, fret: 2, midi: 62, originalMidi: 62, velocity: 54, techniques: {} }] },
+        { id: 'sb6', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn6', string: 2, fret: 3, midi: 67, originalMidi: 67, velocity: 86, techniques: {} }] },
+        { id: 'sb7', duration: 0 as NoteDurationValue, isRest: false, notes: [{ id: 'sn7', string: 1, fret: 2, midi: 71, originalMidi: 71, velocity: 116, techniques: {} }] },
+      ],
+    },
+    {
+      id: 'sm2',
+      beats: [
+        { id: 'sb9', duration: 1 as NoteDurationValue, isRest: false, chordLabel: 'Am', notes: [{ id: 'sn9', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
+        { id: 'sb10', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn10', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 86, techniques: {} }] },
+        { id: 'sb11', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn11', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 90, techniques: {} }] },
+        { id: 'sb12', duration: 0 as NoteDurationValue, isRest: false, notes: [{ id: 'sn12', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
+        { id: 'sb13', duration: 1 as NoteDurationValue, isRest: false, chordLabel: 'F', notes: [{ id: 'sn13', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 54, techniques: {} }] },
+        { id: 'sb14', duration: 1 as NoteDurationValue, isRest: false, notes: [{ id: 'sn14', string: 2, fret: 1, midi: 65, originalMidi: 65, velocity: 88, techniques: {} }] },
+        { id: 'sb15', duration: 0 as NoteDurationValue, isRest: false, notes: [{ id: 'sn15', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 96, techniques: {} }] },
+      ],
+    },
+  ];
+
+  return normalizeProject({
     id: 'starter-uku-fingerstyle',
     title: 'Fingerstyle Ukulélé (C - G - Am - F)',
     artist: '',
@@ -63,55 +146,24 @@ function createStarterFingerstyleSong(): SongProject {
     soundPresetId: 'grand_piano',
     targetInstrumentId: 'ukulele_std',
     updatedAt: Date.now(),
-    measures: [
-      {
-        id: 'sm1',
-        beats: [
-          // C major arpeggio: C4(60) - E4(64) - G4(67) - C5(72)
-          { id: 'sb1', duration: 1, isRest: false, chordLabel: 'C', notes: [{ id: 'sn1', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
-          { id: 'sb2', duration: 1, isRest: false, notes: [{ id: 'sn2', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 84, techniques: {} }] },
-          { id: 'sb3', duration: 1, isRest: false, notes: [{ id: 'sn3', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 88, techniques: {} }] },
-          { id: 'sb4', duration: 1, isRest: false, notes: [{ id: 'sn4', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
-          // G major arpeggio: D4(62) - G4(67) - B4(71) - G4(67)
-          { id: 'sb5', duration: 1, isRest: false, chordLabel: 'G', notes: [{ id: 'sn5', string: 3, fret: 2, midi: 62, originalMidi: 62, velocity: 54, techniques: {} }] },
-          { id: 'sb6', duration: 1, isRest: false, notes: [{ id: 'sn6', string: 2, fret: 3, midi: 67, originalMidi: 67, velocity: 86, techniques: {} }] },
-          { id: 'sb7', duration: 1, isRest: false, notes: [{ id: 'sn7', string: 1, fret: 2, midi: 71, originalMidi: 71, velocity: 116, techniques: {} }] },
-          { id: 'sb8', duration: 1, isRest: false, notes: [{ id: 'sn8', string: 4, fret: 0, midi: 67, originalMidi: 67, velocity: 82, techniques: {} }] },
-        ],
-      },
-      {
-        id: 'sm2',
-        beats: [
-          // Am arpeggio: C4(60) - E4(64) - A4(69) - C5(72)
-          { id: 'sb9', duration: 1, isRest: false, chordLabel: 'Am', notes: [{ id: 'sn9', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 52, techniques: {} }] },
-          { id: 'sb10', duration: 1, isRest: false, notes: [{ id: 'sn10', string: 2, fret: 0, midi: 64, originalMidi: 64, velocity: 86, techniques: {} }] },
-          { id: 'sb11', duration: 1, isRest: false, notes: [{ id: 'sn11', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 90, techniques: {} }] },
-          { id: 'sb12', duration: 1, isRest: false, notes: [{ id: 'sn12', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
-          // F major arpeggio: C4(60) - F4(65) - A4(69) - C5(72)
-          { id: 'sb13', duration: 1, isRest: false, chordLabel: 'F', notes: [{ id: 'sn13', string: 3, fret: 0, midi: 60, originalMidi: 60, velocity: 54, techniques: {} }] },
-          { id: 'sb14', duration: 1, isRest: false, notes: [{ id: 'sn14', string: 2, fret: 1, midi: 65, originalMidi: 65, velocity: 88, techniques: {} }] },
-          { id: 'sb15', duration: 1, isRest: false, notes: [{ id: 'sn15', string: 1, fret: 0, midi: 69, originalMidi: 69, velocity: 86, techniques: {} }] },
-          { id: 'sb16', duration: 1, isRest: false, notes: [{ id: 'sn16', string: 1, fret: 3, midi: 72, originalMidi: 72, velocity: 118, techniques: {} }] },
-        ],
-      },
-    ],
-  };
+    measures: starterMeasures,
+  });
 }
 
 function createEmptySong(targetId: TargetInstrumentId = 'ukulele_std'): SongProject {
-  return {
+  return normalizeProject({
     id: createId('song'),
-    title: 'Nouvelle tablature',
+    title: 'Nouvelle composition',
     artist: '',
     album: '',
     tabAuthor: 'MicroTab',
-    tempo: 92,
+    tempo: 96,
     timeSignature: { numerator: 4, denominator: 4 },
     soundPresetId: 'grand_piano',
     targetInstrumentId: targetId,
     measures: [{ id: createId('m'), beats: [] }],
     updatedAt: Date.now(),
-  };
+  });
 }
 
 function loadSavedProjects(): SongProject[] {
@@ -119,11 +171,29 @@ function loadSavedProjects(): SongProject[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [createStarterFingerstyleSong()];
     const parsed = JSON.parse(raw) as SongProject[];
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.map(normalizeProject);
+    }
     return [createStarterFingerstyleSong()];
   } catch {
     return [createStarterFingerstyleSong()];
   }
+}
+
+function buildTrackStepMap(track: SongTrack) {
+  const map = new Map<
+    number,
+    { beat: TabBeat; measureIndex: number; beatIndex: number; durationSteps: number }
+  >();
+  let step = 0;
+  track.measures.forEach((m, mIdx) => {
+    m.beats.forEach((b, bIdx) => {
+      const durSteps = Math.max(1, Math.round(getDurationSixteenths(b.duration, b.dotted)));
+      map.set(step, { beat: b, measureIndex: mIdx, beatIndex: bIdx, durationSteps: durSteps });
+      step += durSteps;
+    });
+  });
+  return { map, totalSteps: step };
 }
 
 export default function App() {
@@ -133,20 +203,28 @@ export default function App() {
 
   // Modals
   const [soundsOpen, setSoundsOpen] = useState(false);
+  const [soundTargetTrackId, setSoundTargetTrackId] = useState<string | null>(null);
+  const [tracksOpen, setTracksOpen] = useState(false);
+  const [drumsOpen, setDrumsOpen] = useState(false);
+  const [micOpen, setMicOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
   // Studio States
   const [isRecording, setIsRecording] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isOverdubbing, setIsOverdubbing] = useState(false);
+  const [overdubCountIn, setOverdubCountIn] = useState<number | null>(null);
   const [playingPosition, setPlayingPosition] = useState<{
     measureIndex: number;
     beatIndex: number;
   } | null>(null);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [velocitySensitivity, setVelocitySensitivity] = useState<'height' | 'fixed'>('height');
-  const [baseOctave, setBaseOctave] = useState(4); // C4..C6 fits ukulele & guitar treble right away
-  const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(1); // 1/8 fingerstyle default
+  const [holdDurationAuto, setHoldDurationAuto] = useState(true);
+  const [colorMode, setColorMode] = useState<ColorDisplayMode>('notes');
+  const [baseOctave, setBaseOctave] = useState(4);
+  const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(1);
   const [pressedKeys, setPressedKeys] = useState<Map<number, number>>(new Map());
   const [masterVolume, setMasterVolume] = useState(0.86);
   const [reverbMix, setReverbMix] = useState(0.22);
@@ -157,39 +235,105 @@ export default function App() {
   songRef.current = song;
   const isRecordingRef = useRef(isRecording);
   isRecordingRef.current = isRecording;
+  const isOverdubbingRef = useRef(isOverdubbing);
+  isOverdubbingRef.current = isOverdubbing;
+  const holdDurationAutoRef = useRef(holdDurationAuto);
+  holdDurationAutoRef.current = holdDurationAuto;
+  const overdubActiveStartMsRef = useRef<number | null>(null);
   const selectedDurationRef = useRef(selectedDuration);
   selectedDurationRef.current = selectedDuration;
   const lastAnchorFretRef = useRef(2);
+  const metronomeEnabledRef = useRef(metronomeEnabled);
+  metronomeEnabledRef.current = metronomeEnabled;
 
-  // 65ms chord-grouping buffer so simultaneous multi-finger touches write cleanly as 1 chord beat
-  const pendingCaptureRef = useRef<{ midis: number[]; velocities: number[] }>({
+  // Multi-finger chord capture buffer & hold-duration tracker
+  const pendingCaptureRef = useRef<{
+    midis: number[];
+    velocities: number[];
+    overdubStep: number | null;
+    startedAt: number | null;
+    releasedAt: number | null;
+  }>({
     midis: [],
     velocities: [],
+    overdubStep: null,
+    startedAt: null,
+    releasedAt: null,
   });
+
+  // Tracks active held notes -> the committed beatId so releasing stretches/updates duration!
+  const activeHeldBeatsRef = useRef<
+    Map<number, { beatId: string; startedAt: number; overdubStep: number | null }>
+  >(new Map());
+
   const captureTimerRef = useRef<number | null>(null);
-  const playbackTimersRef = useRef<number[]>([]);
+  const transportIntervalRef = useRef<number | null>(null);
+  const countInTimersRef = useRef<number[]>([]);
   const metronomeTimerRef = useRef<number | null>(null);
 
-  const soundPreset = useMemo(() => getSoundPreset(song.soundPresetId), [song.soundPresetId]);
+  const tracks = useMemo(() => song.tracks ?? [], [song.tracks]);
+  const audioClips = useMemo(() => song.audioClips ?? [], [song.audioClips]);
+  const customSamplers = useMemo(() => song.customSamplers ?? [], [song.customSamplers]);
+  const activeTrack = useMemo(
+    () => tracks.find((t) => t.id === song.activeTrackId) ?? tracks[0],
+    [tracks, song.activeTrackId]
+  );
+  const drums = useMemo(
+    () => song.drums ?? createDefaultDrumSettings(),
+    [song.drums]
+  );
+
+  // Resolve either a built-in SoundFont preset OR a user's custom microphone sampler!
+  const resolveSoundPreset = useCallback(
+    (presetId: string, samplersList: CustomSamplerInstrument[] = customSamplers): SoundPreset => {
+      if (presetId.startsWith('custom:')) {
+        const found = samplersList.find((s) => `custom:${s.id}` === presetId);
+        if (found) return buildCustomSamplerPreset(found);
+      }
+      return getSoundPreset(presetId);
+    },
+    [customSamplers]
+  );
+
+  const soundPreset = useMemo(
+    () => resolveSoundPreset(song.soundPresetId, customSamplers),
+    [song.soundPresetId, customSamplers, resolveSoundPreset]
+  );
   const targetInstrument = useMemo(
     () => getTargetInstrument(song.targetInstrumentId),
     [song.targetInstrumentId]
   );
 
-  // Subscribe to real SoundFont sample loading status
+  // Register any stored custom microphone samplers into audioEngine
+  useEffect(() => {
+    for (const smp of customSamplers) {
+      void audioEngine.registerCustomSampler(smp);
+    }
+  }, [customSamplers]);
+
   useEffect(() => {
     return audioEngine.subscribeLoading((loading) => setIsSoundLoading(loading));
   }, []);
 
-  // Keep Web Audio sampler preset synced
   useEffect(() => {
-    audioEngine.setPreset(song.soundPresetId);
-  }, [song.soundPresetId]);
+    audioEngine.setPreset(soundPreset);
+  }, [soundPreset]);
 
-  // Warm up the active studio SoundFont immediately on the first tap or key anywhere
+  useEffect(() => {
+    audioEngine.setDrumVolume(drums.volume);
+  }, [drums.volume]);
+
+  // Warm up active studio SoundFont immediately on first gesture
   useEffect(() => {
     const warmUp = () => {
-      void audioEngine.preloadPreset(songRef.current.soundPresetId);
+      const current = songRef.current;
+      void audioEngine.preloadPreset(current.soundPresetId);
+      if (current.drums?.enabled) {
+        void audioEngine.preloadDrumKit(current.drums.kitId);
+      }
+      for (const smp of current.customSamplers ?? []) {
+        void audioEngine.registerCustomSampler(smp);
+      }
     };
     window.addEventListener('pointerdown', warmUp, { once: true, passive: true });
     window.addEventListener('keydown', warmUp, { once: true });
@@ -199,15 +343,13 @@ export default function App() {
     };
   }, []);
 
-  // Attempt automatic landscape lock when supported by the browser / Android WebView
+  // Attempt automatic landscape lock when supported
   useEffect(() => {
     const orientation = screen.orientation as ScreenOrientation & {
       lock?: (type: string) => Promise<void>;
     };
     if (orientation && typeof orientation.lock === 'function') {
-      void orientation.lock('landscape').catch(() => {
-        // Ignored on browsers that require fullscreen or native manifest lock
-      });
+      void orientation.lock('landscape').catch(() => {});
     }
   }, []);
 
@@ -219,9 +361,9 @@ export default function App() {
       const next =
         idx >= 0 ? prev.map((s, i) => (i === idx ? updated : s)) : [updated, ...prev];
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 24)));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 16)));
       } catch {
-        // Ignore quota errors
+        // Ignore quota errors if very large voice clips exist
       }
       return next;
     });
@@ -230,23 +372,62 @@ export default function App() {
   const commitSongMutation = useCallback((updater: (prev: SongProject) => SongProject) => {
     setSong((prev) => {
       setUndoStack((stack) => [...stack.slice(-24), prev]);
-      return updater(prev);
+      return normalizeProject(updater(prev));
     });
   }, []);
+
+  const updateActiveTrack = useCallback(
+    (trackUpdater: (tr: SongTrack) => SongTrack, recordUndo = true) => {
+      const apply = (prev: SongProject): SongProject => {
+        const list = prev.tracks ?? [];
+        const actId = prev.activeTrackId ?? list[0]?.id;
+        const nextTracks = list.map((tr) => (tr.id === actId ? trackUpdater(tr) : tr));
+        return normalizeProject({ ...prev, tracks: nextTracks, activeTrackId: actId });
+      };
+      if (recordUndo) {
+        commitSongMutation(apply);
+      } else {
+        setSong(apply);
+      }
+    },
+    [commitSongMutation]
+  );
 
   const handleUndo = useCallback(() => {
     setUndoStack((stack) => {
       if (stack.length === 0) return stack;
       const previous = stack[stack.length - 1];
-      setSong(previous);
+      setSong(normalizeProject(previous));
       return stack.slice(0, -1);
     });
   }, []);
 
-  // Flush played keys to the Guitar / Ukulele tablature
+  const stopPlayback = useCallback(() => {
+    if (transportIntervalRef.current !== null) {
+      window.clearInterval(transportIntervalRef.current);
+      transportIntervalRef.current = null;
+    }
+    countInTimersRef.current.forEach((id) => window.clearTimeout(id));
+    countInTimersRef.current = [];
+    overdubActiveStartMsRef.current = null;
+    audioEngine.stopAll();
+    setIsPlaying(false);
+    setIsOverdubbing(false);
+    setOverdubCountIn(null);
+    setPlayingPosition(null);
+    setPressedKeys(new Map());
+  }, []);
+
+  // Flush captured keys (with immediate initial beat creation + hold-duration tracking!)
   const flushCapturedNotes = useCallback(() => {
-    const { midis, velocities } = pendingCaptureRef.current;
-    pendingCaptureRef.current = { midis: [], velocities: [] };
+    const { midis, velocities, overdubStep, startedAt, releasedAt } = pendingCaptureRef.current;
+    pendingCaptureRef.current = {
+      midis: [],
+      velocities: [],
+      overdubStep: null,
+      startedAt: null,
+      releasedAt: null,
+    };
     captureTimerRef.current = null;
 
     if (midis.length === 0) return;
@@ -274,32 +455,71 @@ export default function App() {
       );
     }
 
+    const chord = detectChordName(midis);
+    const beatId = createId('b');
+
+    // Determine initial duration (if user already released a quick tap, use exact hold ms!)
+    let initialDuration: NoteDurationValue = selectedDurationRef.current;
+    if (holdDurationAutoRef.current && startedAt !== null) {
+      if (releasedAt !== null) {
+        initialDuration = quantizeDurationFromMs(
+          Math.max(60, releasedAt - startedAt),
+          currentSong.tempo
+        );
+      } else {
+        // Still holding -> start at 1/8 and update dynamically on key release!
+        initialDuration = 1;
+        for (const m of midis) {
+          activeHeldBeatsRef.current.set(m, {
+            beatId,
+            startedAt,
+            overdubStep,
+          });
+        }
+      }
+    }
+
+    if (overdubStep !== null) {
+      updateActiveTrack((tr) => ({
+        ...tr,
+        measures: insertBeatAtSixteenthStep(
+          tr.measures,
+          overdubStep,
+          notes,
+          initialDuration,
+          chord,
+          currentSong.timeSignature
+        ),
+      }));
+      return;
+    }
+
     const newBeat: TabBeat = {
-      id: createId('b'),
-      duration: selectedDurationRef.current,
+      id: beatId,
+      duration: initialDuration,
       isRest: false,
       notes,
-      chordLabel: detectChordName(midis),
+      chordLabel: chord,
     };
 
-    commitSongMutation((prev) => {
-      const lastMeasureIdx = Math.max(0, prev.measures.length - 1);
+    updateActiveTrack((tr) => {
+      const lastMeasureIdx = Math.max(0, tr.measures.length - 1);
       const res = appendBeatToMeasures(
-        prev.measures,
+        tr.measures,
         newBeat,
-        prev.timeSignature,
+        currentSong.timeSignature,
         lastMeasureIdx,
         null
       );
-      return { ...prev, measures: res.measures };
+      return { ...tr, measures: res.measures };
     });
-  }, [commitSongMutation]);
+  }, [updateActiveTrack]);
 
   const handleKeyDown = useCallback(
     (midi: number, velocity = 86) => {
-      // Play the exact pitch that corresponds to the target instrument's mapped string & fret
       const inst = getTargetInstrument(songRef.current.targetInstrumentId);
       const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
+      const now = performance.now();
       audioEngine.noteOn(fittedMidi, velocity);
       setPressedKeys((prev) => {
         const next = new Map(prev);
@@ -307,104 +527,282 @@ export default function App() {
         return next;
       });
 
-      if (isRecordingRef.current) {
+      const canWriteOverdub =
+        isOverdubbingRef.current && overdubActiveStartMsRef.current !== null;
+
+      if (canWriteOverdub || isRecordingRef.current) {
+        if (pendingCaptureRef.current.startedAt === null) {
+          pendingCaptureRef.current.startedAt = now;
+          pendingCaptureRef.current.releasedAt = null;
+        }
+
+        if (canWriteOverdub && pendingCaptureRef.current.overdubStep === null) {
+          const sixteenthMs = (60000 / songRef.current.tempo) / 4;
+          const elapsed = Math.max(0, now - overdubActiveStartMsRef.current!);
+          const quantGrid = selectedDurationRef.current === 2 ? 1 : 2;
+          const rawStep = Math.round(elapsed / sixteenthMs / quantGrid) * quantGrid;
+          pendingCaptureRef.current.overdubStep = Math.max(0, rawStep);
+        }
+
         pendingCaptureRef.current.midis.push(fittedMidi);
         pendingCaptureRef.current.velocities.push(velocity);
         if (captureTimerRef.current !== null) {
           window.clearTimeout(captureTimerRef.current);
         }
-        captureTimerRef.current = window.setTimeout(flushCapturedNotes, 65);
+        captureTimerRef.current = window.setTimeout(
+          flushCapturedNotes,
+          canWriteOverdub ? 48 : 65
+        );
       }
     },
     [flushCapturedNotes]
   );
 
-  const handleKeyUp = useCallback((midi: number) => {
-    const inst = getTargetInstrument(songRef.current.targetInstrumentId);
-    const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
-    audioEngine.noteOff(fittedMidi);
-    setPressedKeys((prev) => {
-      const next = new Map(prev);
-      next.delete(midi);
-      return next;
-    });
-  }, []);
+  const handleKeyUp = useCallback(
+    (midi: number) => {
+      const inst = getTargetInstrument(songRef.current.targetInstrumentId);
+      const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
+      const now = performance.now();
+      audioEngine.noteOff(fittedMidi);
+      setPressedKeys((prev) => {
+        const next = new Map(prev);
+        next.delete(midi);
+        return next;
+      });
 
-  const stopPlayback = useCallback(() => {
-    playbackTimersRef.current.forEach((id) => window.clearTimeout(id));
-    playbackTimersRef.current = [];
-    audioEngine.stopAll();
-    setIsPlaying(false);
-    setPlayingPosition(null);
-    setPressedKeys(new Map());
-  }, []);
+      // Record release timestamp if chord buffer hasn't flushed yet
+      if (pendingCaptureRef.current.midis.includes(fittedMidi)) {
+        pendingCaptureRef.current.releasedAt = now;
+      }
+
+      // Hold-duration auto update: stretch/update the beat duration based on how long the key was held!
+      const heldInfo = activeHeldBeatsRef.current.get(fittedMidi);
+      if (heldInfo) {
+        // Remove all midis pointing to this same beatId
+        for (const [k, v] of activeHeldBeatsRef.current.entries()) {
+          if (v.beatId === heldInfo.beatId) {
+            activeHeldBeatsRef.current.delete(k);
+          }
+        }
+
+        if (holdDurationAutoRef.current && heldInfo.overdubStep === null) {
+          const heldMs = Math.max(60, now - heldInfo.startedAt);
+          const finalDur = quantizeDurationFromMs(heldMs, songRef.current.tempo);
+          if (finalDur !== 1) {
+            updateActiveTrack(
+              (tr) => ({
+                ...tr,
+                measures: updateBeatDurationInMeasures(
+                  tr.measures,
+                  heldInfo.beatId,
+                  finalDur,
+                  songRef.current.timeSignature
+                ),
+              }),
+              false
+            );
+          }
+        }
+      }
+    },
+    [updateActiveTrack]
+  );
+
+  /**
+   * Synchronized Multi-Track + Studio Drums + Microphone Audio Clips Transport!
+   */
+  const startTransport = useCallback(
+    (mode: 'play' | 'overdub' | 'backing_only') => {
+      stopPlayback();
+
+      const currentSong = songRef.current;
+      const allTracks = currentSong.tracks ?? [];
+      const currentClips = currentSong.audioClips ?? [];
+      const currentSamplers = currentSong.customSamplers ?? [];
+      const currentDrums = currentSong.drums ?? createDefaultDrumSettings();
+      const activeId = currentSong.activeTrackId ?? allTracks[0]?.id;
+
+      for (const tr of allTracks) {
+        if (!tr.muted) {
+          void audioEngine.preloadPreset(tr.soundPresetId);
+        }
+      }
+      if (currentDrums.enabled) {
+        void audioEngine.preloadDrumKit(currentDrums.kitId);
+      }
+
+      const maxTrackSteps = allTracks.reduce(
+        (max, tr) => Math.max(max, getMeasuresTotalSixteenths(tr.measures)),
+        0
+      );
+
+      const sixteenthMs = (60000 / currentSong.tempo) / 4;
+      const maxClipSteps = currentClips
+        .filter((c) => !c.muted)
+        .reduce((max, c) => Math.max(max, Math.ceil((c.durationSec * 1000) / sixteenthMs)), 0);
+
+      const maxContentSteps = Math.max(maxTrackSteps, maxClipSteps);
+
+      if (mode === 'play' && maxContentSteps === 0 && !currentDrums.enabled) {
+        return;
+      }
+
+      const barSteps = Math.max(
+        1,
+        Math.round((currentSong.timeSignature.numerator * 16) / currentSong.timeSignature.denominator)
+      );
+
+      const totalPlaySteps =
+        maxContentSteps > 0
+          ? Math.ceil(maxContentSteps / barSteps) * barSteps
+          : barSteps * 2;
+
+      const launchClock = () => {
+        let step = 0;
+        if (mode === 'overdub') {
+          overdubActiveStartMsRef.current = performance.now();
+        }
+
+        // Launch all unmuted microphone audio clips at t = 0 right in sync!
+        for (const clip of currentClips) {
+          if (!clip.muted) {
+            void audioEngine.playAudioClip(clip.id, clip.dataUrl, clip.volume, 0);
+          }
+        }
+
+        const tick = () => {
+          const liveSong = songRef.current;
+          const liveDrums = liveSong.drums ?? createDefaultDrumSettings();
+
+          if (mode === 'play' && step >= totalPlaySteps) {
+            stopPlayback();
+            return;
+          }
+
+          // 1. Studio Drum Machine
+          if (liveDrums.enabled) {
+            const drumStep = step % 16;
+            for (const lane of DRUM_LANES) {
+              if (liveDrums.steps[lane.id]?.[drumStep]) {
+                const vel = drumStep % 4 === 0 ? 110 : 90;
+                audioEngine.playDrumHit(lane.id, liveDrums.kitId, vel);
+              }
+            }
+          }
+
+          // 2. Metronome when enabled
+          if (metronomeEnabledRef.current && step % 4 === 0) {
+            audioEngine.playMetronomeClick(step % barSteps === 0);
+          }
+
+          // 3. Play all unmuted instrument tracks in sync
+          const liveTracks = liveSong.tracks ?? [];
+          for (const tr of liveTracks) {
+            if (tr.muted) continue;
+            if (mode === 'overdub' && tr.id === activeId) continue;
+
+            const trInfo = buildTrackStepMap(tr);
+            if (trInfo.totalSteps === 0) continue;
+
+            const lookupStep =
+              mode !== 'play' && totalPlaySteps > 0 ? step % totalPlaySteps : step;
+            const entry = trInfo.map.get(lookupStep);
+            if (!entry) continue;
+
+            if (tr.id === activeId && mode === 'play') {
+              setPlayingPosition({
+                measureIndex: entry.measureIndex,
+                beatIndex: entry.beatIndex,
+              });
+            }
+
+            if (!entry.beat.isRest && entry.beat.notes.length > 0) {
+              const preset = resolveSoundPreset(tr.soundPresetId, currentSamplers);
+              const beatMs = entry.durationSteps * sixteenthMs;
+              const activeMap = new Map<number, number>();
+              entry.beat.notes.forEach((n, nIdx) => {
+                if (tr.id === activeId && mode === 'play') {
+                  activeMap.set(n.midi, n.velocity);
+                }
+                const durSec = Math.max(
+                  0.18,
+                  (beatMs / 1000) * (n.techniques.letRing ? 1.65 : 0.94)
+                );
+                audioEngine.playScheduledNote(
+                  n.midi,
+                  durSec,
+                  n.techniques.deadNote ? 42 : n.velocity,
+                  preset,
+                  nIdx * 0.01,
+                  tr.volume
+                );
+              });
+              if (tr.id === activeId && mode === 'play') {
+                setPressedKeys(activeMap);
+              }
+            } else if (tr.id === activeId && mode === 'play') {
+              setPressedKeys(new Map());
+            }
+          }
+
+          step++;
+        };
+
+        tick();
+        transportIntervalRef.current = window.setInterval(tick, sixteenthMs);
+      };
+
+      setIsPlaying(true);
+
+      if (mode === 'overdub') {
+        setIsRecording(true);
+        setIsOverdubbing(true);
+        const quarterMs = 60000 / currentSong.tempo;
+        const timers: number[] = [];
+        for (let beatNum = 1; beatNum <= 4; beatNum++) {
+          const tId = window.setTimeout(() => {
+            setOverdubCountIn(beatNum);
+            audioEngine.playMetronomeClick(beatNum === 1);
+          }, (beatNum - 1) * quarterMs);
+          timers.push(tId);
+        }
+        const startId = window.setTimeout(() => {
+          setOverdubCountIn(null);
+          launchClock();
+        }, 4 * quarterMs);
+        timers.push(startId);
+        countInTimersRef.current = timers;
+      } else {
+        setIsOverdubbing(false);
+        launchClock();
+      }
+    },
+    [resolveSoundPreset, stopPlayback]
+  );
 
   const handleTogglePlay = useCallback(() => {
     if (isPlaying) {
       stopPlayback();
-      return;
+    } else {
+      startTransport('play');
     }
+  }, [isPlaying, startTransport, stopPlayback]);
 
-    const currentSong = songRef.current;
-    const preset = getSoundPreset(currentSong.soundPresetId);
-    const sixteenthMs = (60000 / currentSong.tempo) / 4;
+  const handleToggleOverdub = useCallback(() => {
+    if (isOverdubbing) {
+      stopPlayback();
+    } else {
+      startTransport('overdub');
+    }
+  }, [isOverdubbing, startTransport, stopPlayback]);
 
-    let elapsedMs = 0;
-    const timers: number[] = [];
-    let hasBeat = false;
-
-    currentSong.measures.forEach((measure, mIdx) => {
-      measure.beats.forEach((beat, bIdx) => {
-        hasBeat = true;
-        const beatMs = getDurationSixteenths(beat.duration, beat.dotted) * sixteenthMs;
-        const startAt = elapsedMs;
-
-        const tId = window.setTimeout(() => {
-          setPlayingPosition({ measureIndex: mIdx, beatIndex: bIdx });
-          if (!beat.isRest && beat.notes.length > 0) {
-            const activeMap = new Map<number, number>();
-            beat.notes.forEach((n, nIdx) => {
-              activeMap.set(n.midi, n.velocity);
-              const durSec = Math.max(0.15, (beatMs / 1000) * (n.techniques.letRing ? 1.6 : 0.92));
-              audioEngine.playScheduledNote(
-                n.midi,
-                durSec,
-                n.techniques.deadNote ? 42 : n.velocity,
-                preset,
-                nIdx * 0.012
-              );
-            });
-            setPressedKeys(activeMap);
-          } else {
-            setPressedKeys(new Map());
-          }
-        }, startAt);
-
-        timers.push(tId);
-        elapsedMs += beatMs;
-      });
-    });
-
-    if (!hasBeat) return;
-
-    const endId = window.setTimeout(() => {
-      setIsPlaying(false);
-      setPlayingPosition(null);
-      setPressedKeys(new Map());
-    }, elapsedMs + 160);
-    timers.push(endId);
-
-    playbackTimersRef.current = timers;
-    setIsPlaying(true);
-  }, [isPlaying, stopPlayback]);
-
-  // Metronome
+  // Standalone Metronome
   useEffect(() => {
     if (metronomeTimerRef.current !== null) {
       window.clearInterval(metronomeTimerRef.current);
       metronomeTimerRef.current = null;
     }
-    if (!metronomeEnabled) return;
+    if (!metronomeEnabled || isPlaying) return;
 
     let count = 0;
     const intervalMs = 60000 / song.tempo;
@@ -422,9 +820,9 @@ export default function App() {
         metronomeTimerRef.current = null;
       }
     };
-  }, [metronomeEnabled, song.tempo, song.timeSignature.numerator]);
+  }, [metronomeEnabled, isPlaying, song.tempo, song.timeSignature.numerator]);
 
-  // Physical keyboard + Web MIDI support
+  // Physical keyboard + Web MIDI
   useEffect(() => {
     const held = new Set<string>();
     const onDown = (e: KeyboardEvent) => {
@@ -465,7 +863,6 @@ export default function App() {
     };
   }, [baseOctave, handleKeyDown, handleKeyUp, handleTogglePlay]);
 
-  // Auto-connect any USB MIDI keyboard plugged into the tablet
   useEffect(() => {
     const nav = navigator as Navigator & {
       requestMIDIAccess?: () => Promise<{
@@ -494,35 +891,71 @@ export default function App() {
           };
         });
       })
-      .catch(() => {
-        // Ignore if MIDI permissions declined
-      });
+      .catch(() => {});
   }, [handleKeyDown, handleKeyUp]);
 
-  const handleSelectTargetInstrument = useCallback(
-    (newId: TargetInstrumentId) => {
-      const nextInst = getTargetInstrument(newId);
-      // Adjust default keyboard octave comfortably for Guitar (C3) vs Ukulele (C4) vs Bass (C2)
-      if (nextInst.family === 'ukulele') setBaseOctave(4);
-      else if (nextInst.family === 'bass') setBaseOctave(2);
-      else setBaseOctave(3);
+  const handleSelectTrack = useCallback((trackId: string) => {
+    setSong((prev) => {
+      const found = (prev.tracks ?? []).find((t) => t.id === trackId);
+      if (!found) return prev;
+      void audioEngine.preloadPreset(found.soundPresetId);
+      const inst = getTargetInstrument(found.targetInstrumentId);
+      setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
+      return normalizeProject({ ...prev, activeTrackId: found.id });
+    });
+  }, []);
 
-      commitSongMutation((prev) => ({
-        ...prev,
-        targetInstrumentId: newId,
-        measures: remapMeasuresToInstrument(prev.measures, nextInst, true),
-      }));
+  const handleAddTrack = useCallback(
+    (presetId: string, name: string, targetInstId?: TargetInstrumentId) => {
+      void audioEngine.preloadPreset(presetId);
+      commitSongMutation((prev) => {
+        const list = prev.tracks ?? [];
+        const chosenTarget = targetInstId ?? prev.targetInstrumentId;
+        const newTrack: SongTrack = {
+          id: createId('tr'),
+          name,
+          soundPresetId: presetId,
+          targetInstrumentId: chosenTarget,
+          measures: [{ id: createId('m'), beats: [] }],
+          muted: false,
+          volume: 0.9,
+          color: TRACK_COLORS[list.length % TRACK_COLORS.length],
+        };
+        const inst = getTargetInstrument(chosenTarget);
+        setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
+        return {
+          ...prev,
+          tracks: [...list, newTrack],
+          activeTrackId: newTrack.id,
+        };
+      });
     },
     [commitSongMutation]
   );
 
+  const handleSelectTargetInstrument = useCallback(
+    (newId: TargetInstrumentId) => {
+      const nextInst = getTargetInstrument(newId);
+      if (nextInst.family === 'ukulele') setBaseOctave(4);
+      else if (nextInst.family === 'bass') setBaseOctave(2);
+      else setBaseOctave(3);
+
+      updateActiveTrack((tr) => ({
+        ...tr,
+        targetInstrumentId: newId,
+        measures: remapMeasuresToInstrument(tr.measures, nextInst, true),
+      }));
+    },
+    [updateActiveTrack]
+  );
+
   const handleClear = useCallback(() => {
     stopPlayback();
-    commitSongMutation((prev) => ({
-      ...prev,
+    updateActiveTrack((tr) => ({
+      ...tr,
       measures: [{ id: createId('m'), beats: [] }],
     }));
-  }, [commitSongMutation, stopPlayback]);
+  }, [stopPlayback, updateActiveTrack]);
 
   const handleInsertRest = useCallback(() => {
     const restBeat: TabBeat = {
@@ -531,21 +964,31 @@ export default function App() {
       isRest: true,
       notes: [],
     };
-    commitSongMutation((prev) => {
-      const lastIdx = Math.max(0, prev.measures.length - 1);
-      const res = appendBeatToMeasures(prev.measures, restBeat, prev.timeSignature, lastIdx, null);
-      return { ...prev, measures: res.measures };
+    updateActiveTrack((tr) => {
+      const lastIdx = Math.max(0, tr.measures.length - 1);
+      const res = appendBeatToMeasures(
+        tr.measures,
+        restBeat,
+        songRef.current.timeSignature,
+        lastIdx,
+        null
+      );
+      return { ...tr, measures: res.measures };
     });
-  }, [commitSongMutation, selectedDuration]);
+  }, [selectedDuration, updateActiveTrack]);
 
   const handleAuditionBeat = useCallback(
     (beat: TabBeat) => {
       if (beat.isRest || beat.notes.length === 0) return;
+      const durSec = Math.max(
+        0.25,
+        (getDurationSixteenths(beat.duration, beat.dotted) * (60000 / song.tempo)) / 4000
+      );
       beat.notes.forEach((n, idx) => {
-        audioEngine.playScheduledNote(n.midi, 0.7, n.velocity, soundPreset, idx * 0.015);
+        audioEngine.playScheduledNote(n.midi, durSec, n.velocity, soundPreset, idx * 0.015);
       });
     },
-    [soundPreset]
+    [soundPreset, song.tempo]
   );
 
   const handleAuditionPreset = useCallback((preset: SoundPreset) => {
@@ -554,18 +997,54 @@ export default function App() {
     });
   }, []);
 
+  const soundPickerSelectedId = useMemo(() => {
+    if (soundTargetTrackId) {
+      const tr = tracks.find((t) => t.id === soundTargetTrackId);
+      if (tr) return tr.soundPresetId;
+    }
+    return song.soundPresetId;
+  }, [soundTargetTrackId, tracks, song.soundPresetId]);
+
+  const hasOtherTracks = useMemo(
+    () =>
+      tracks.some(
+        (t) =>
+          t.id !== activeTrack?.id &&
+          !t.muted &&
+          getMeasuresTotalSixteenths(t.measures) > 0
+      ) || audioClips.some((c) => !c.muted),
+    [tracks, activeTrack?.id, audioClips]
+  );
+
   return (
-    <div className="h-dvh w-full flex flex-col bg-[#121318] text-slate-100 overflow-hidden">
-      {/* 1. Sleek Dark Top Control Bar (Exact layout from user's photo) */}
+    <div className="h-dvh w-full flex flex-col bg-[#F4F6FB] text-slate-900 overflow-hidden">
+      {/* 1. Bright, Simplified, Color-Coded Top Bar */}
       <StudioTopBar
         isRecording={isRecording}
         onToggleRecord={() => setIsRecording((r) => !r)}
         isPlaying={isPlaying}
         onTogglePlay={handleTogglePlay}
+        isOverdubbing={isOverdubbing}
+        overdubCountIn={overdubCountIn}
+        onToggleOverdub={handleToggleOverdub}
         onClear={handleClear}
         soundPreset={soundPreset}
         isSoundLoading={isSoundLoading}
-        onOpenSounds={() => setSoundsOpen(true)}
+        onOpenSounds={() => {
+          setSoundTargetTrackId(null);
+          setSoundsOpen(true);
+        }}
+        trackCount={tracks.length}
+        audioClipCount={audioClips.length}
+        activeTrackName={activeTrack?.name ?? 'Piste 1'}
+        activeTrackColor={activeTrack?.color ?? TRACK_COLORS[0]}
+        onOpenTracks={() => setTracksOpen(true)}
+        drumsEnabled={drums.enabled}
+        onOpenDrums={() => setDrumsOpen(true)}
+        onOpenMic={() => {
+          stopPlayback();
+          setMicOpen(true);
+        }}
         targetInstrument={targetInstrument}
         onSelectTargetInstrument={handleSelectTargetInstrument}
         tempo={song.tempo}
@@ -576,6 +1055,10 @@ export default function App() {
         onToggleVelocitySensitivity={() =>
           setVelocitySensitivity((v) => (v === 'height' ? 'fixed' : 'height'))
         }
+        holdDurationAuto={holdDurationAuto}
+        onToggleHoldDurationAuto={() => setHoldDurationAuto((v) => !v)}
+        colorMode={colorMode}
+        onToggleColorMode={() => setColorMode((m) => (m === 'notes' ? 'dynamics' : 'notes'))}
         onOpenProjects={() => setProjectsOpen(true)}
         onOpenExport={() => {
           stopPlayback();
@@ -583,11 +1066,25 @@ export default function App() {
         }}
       />
 
-      {/* 2. Glowing Live Fingerstyle Tablature Panel */}
+      {/* 2. Clear Bright Color-Coded Tablature Panel with Visual Note Lengths & Track Pills */}
       <LiveTabCanvas
         measures={song.measures}
         instrument={targetInstrument}
         soundName={soundPreset.name}
+        tracks={tracks}
+        audioClips={audioClips}
+        activeTrackId={activeTrack?.id ?? ''}
+        activeTrackColor={activeTrack?.color ?? TRACK_COLORS[0]}
+        colorMode={colorMode}
+        holdDurationAuto={holdDurationAuto}
+        onSelectTrack={handleSelectTrack}
+        onQuickAddTrack={() => setTracksOpen(true)}
+        onOpenMic={() => {
+          stopPlayback();
+          setMicOpen(true);
+        }}
+        isOverdubbing={isOverdubbing}
+        overdubCountIn={overdubCountIn}
         playingPosition={playingPosition}
         baseOctave={baseOctave}
         onChangeOctave={setBaseOctave}
@@ -598,9 +1095,9 @@ export default function App() {
         canUndo={undoStack.length > 0}
         onAuditionBeat={handleAuditionBeat}
         onUpdateNote={(mIdx, bIdx, noteId, updater) => {
-          commitSongMutation((prev) => ({
-            ...prev,
-            measures: prev.measures.map((m, mi) =>
+          updateActiveTrack((tr) => ({
+            ...tr,
+            measures: tr.measures.map((m, mi) =>
               mi !== mIdx
                 ? m
                 : {
@@ -618,35 +1115,46 @@ export default function App() {
           }));
         }}
         onDeleteBeat={(mIdx, bIdx) => {
-          commitSongMutation((prev) => ({
-            ...prev,
-            measures: prev.measures.map((m, mi) =>
+          updateActiveTrack((tr) => ({
+            ...tr,
+            measures: tr.measures.map((m, mi) =>
               mi !== mIdx ? m : { ...m, beats: m.beats.filter((_, bi) => bi !== bIdx) }
             ),
           }));
         }}
       />
 
-      {/* 3. Full-Width 2-Octave Velocity-Sensitive Piano Keyboard with String Mapping on Every Key */}
+      {/* 3. Full-Width 2-Octave Color-Coded Piano Keyboard with Live Hold-Duration Meter */}
       <TabletPianoKeyboard
         baseOctave={baseOctave}
         pressedKeys={pressedKeys}
         velocitySensitivity={velocitySensitivity}
+        colorMode={colorMode}
+        holdDurationAuto={holdDurationAuto}
+        tempo={song.tempo}
         targetInstrument={targetInstrument}
         autoOctaveFold={true}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}
       />
 
-      {/* Dark Sound Picker Modal */}
+      {/* Instrument Picker Modal */}
       {soundsOpen && (
         <SoundPickerModal
-          selectedSoundId={song.soundPresetId}
+          selectedSoundId={soundPickerSelectedId}
+          customSamplers={customSamplers}
           onSelectSound={(id) => {
-            setSong((prev) => ({ ...prev, soundPresetId: id }));
             void audioEngine.preloadPreset(id);
+            const targetId = soundTargetTrackId ?? activeTrack?.id;
+            setSong((prev) => {
+              const nextTracks = (prev.tracks ?? []).map((tr) =>
+                tr.id === targetId ? { ...tr, soundPresetId: id } : tr
+              );
+              return normalizeProject({ ...prev, tracks: nextTracks });
+            });
           }}
           onAuditionSound={handleAuditionPreset}
+          onOpenMic={() => setMicOpen(true)}
           masterVolume={masterVolume}
           onChangeVolume={(val) => {
             setMasterVolume(val);
@@ -657,48 +1165,245 @@ export default function App() {
             setReverbMix(val);
             audioEngine.setReverb(val);
           }}
-          onClose={() => setSoundsOpen(false)}
+          onClose={() => {
+            setSoundsOpen(false);
+            setSoundTargetTrackId(null);
+          }}
         />
       )}
 
-      {/* Dark Projects Modal */}
+      {/* Multi-Track Studio Mixer Modal */}
+      {tracksOpen && (
+        <TracksModal
+          tracks={tracks}
+          audioClips={audioClips}
+          customSamplers={customSamplers}
+          activeTrackId={activeTrack?.id ?? ''}
+          onSelectTrack={handleSelectTrack}
+          onAddTrack={handleAddTrack}
+          onRenameTrack={(trackId, name) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                tracks: (prev.tracks ?? []).map((t) =>
+                  t.id === trackId ? { ...t, name } : t
+                ),
+              })
+            );
+          }}
+          onToggleMute={(trackId) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                tracks: (prev.tracks ?? []).map((t) =>
+                  t.id === trackId ? { ...t, muted: !t.muted } : t
+                ),
+              })
+            );
+          }}
+          onChangeTrackVolume={(trackId, volume) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                tracks: (prev.tracks ?? []).map((t) =>
+                  t.id === trackId ? { ...t, volume } : t
+                ),
+              })
+            );
+          }}
+          onClearTrack={(trackId) => {
+            commitSongMutation((prev) => ({
+              ...prev,
+              tracks: (prev.tracks ?? []).map((t) =>
+                t.id === trackId
+                  ? { ...t, measures: [{ id: createId('m'), beats: [] }] }
+                  : t
+              ),
+            }));
+          }}
+          onDeleteTrack={(trackId) => {
+            commitSongMutation((prev) => {
+              const remaining = (prev.tracks ?? []).filter((t) => t.id !== trackId);
+              if (remaining.length === 0) return prev;
+              const nextActive =
+                prev.activeTrackId === trackId ? remaining[0].id : prev.activeTrackId;
+              return { ...prev, tracks: remaining, activeTrackId: nextActive };
+            });
+          }}
+          onOpenSoundPickerForTrack={(trackId) => {
+            setSoundTargetTrackId(trackId);
+            setTracksOpen(false);
+            setSoundsOpen(true);
+          }}
+          onOpenMic={() => setMicOpen(true)}
+          onToggleClipMute={(clipId) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                audioClips: (prev.audioClips ?? []).map((c) =>
+                  c.id === clipId ? { ...c, muted: !c.muted } : c
+                ),
+              })
+            );
+          }}
+          onChangeClipVolume={(clipId, volume) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                audioClips: (prev.audioClips ?? []).map((c) =>
+                  c.id === clipId ? { ...c, volume } : c
+                ),
+              })
+            );
+          }}
+          onDeleteClip={(clipId) => {
+            commitSongMutation((prev) => ({
+              ...prev,
+              audioClips: (prev.audioClips ?? []).filter((c) => c.id !== clipId),
+            }));
+          }}
+          onStartOverdub={() => {
+            if (!hasOtherTracks && !drums.enabled) {
+              setMetronomeEnabled(true);
+            }
+            startTransport('overdub');
+          }}
+          onClose={() => setTracksOpen(false)}
+        />
+      )}
+
+      {/* Microphone Voice, Instrument & Custom Sound Sampler Modal */}
+      {micOpen && (
+        <MicrophoneModal
+          audioClips={audioClips}
+          customSamplers={customSamplers}
+          activeSoundPresetId={song.soundPresetId}
+          onAddAudioClip={(clip) => {
+            commitSongMutation((prev) => ({
+              ...prev,
+              audioClips: [...(prev.audioClips ?? []), clip],
+            }));
+          }}
+          onToggleClipMute={(clipId) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                audioClips: (prev.audioClips ?? []).map((c) =>
+                  c.id === clipId ? { ...c, muted: !c.muted } : c
+                ),
+              })
+            );
+          }}
+          onChangeClipVolume={(clipId, volume) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                audioClips: (prev.audioClips ?? []).map((c) =>
+                  c.id === clipId ? { ...c, volume } : c
+                ),
+              })
+            );
+          }}
+          onDeleteClip={(clipId) => {
+            commitSongMutation((prev) => ({
+              ...prev,
+              audioClips: (prev.audioClips ?? []).filter((c) => c.id !== clipId),
+            }));
+          }}
+          onAddAndUseSampler={(sampler) => {
+            void audioEngine.registerCustomSampler(sampler);
+            const customId = `custom:${sampler.id}`;
+            commitSongMutation((prev) => {
+              const nextSamplers = [...(prev.customSamplers ?? []), sampler];
+              const actId = prev.activeTrackId ?? prev.tracks?.[0]?.id;
+              const nextTracks = (prev.tracks ?? []).map((tr) =>
+                tr.id === actId ? { ...tr, soundPresetId: customId } : tr
+              );
+              return {
+                ...prev,
+                customSamplers: nextSamplers,
+                tracks: nextTracks,
+              };
+            });
+          }}
+          onUseExistingSampler={(samplerId) => {
+            const customId = `custom:${samplerId}`;
+            updateActiveTrack((tr) => ({ ...tr, soundPresetId: customId }), false);
+          }}
+          onDeleteSampler={(samplerId) => {
+            const customId = `custom:${samplerId}`;
+            commitSongMutation((prev) => ({
+              ...prev,
+              customSamplers: (prev.customSamplers ?? []).filter((s) => s.id !== samplerId),
+              tracks: (prev.tracks ?? []).map((tr) =>
+                tr.soundPresetId === customId ? { ...tr, soundPresetId: 'grand_piano' } : tr
+              ),
+            }));
+          }}
+          onStartBackingPlayback={() => startTransport('backing_only')}
+          onStopBackingPlayback={stopPlayback}
+          onClose={() => setMicOpen(false)}
+        />
+      )}
+
+      {/* Studio Drum Machine Modal */}
+      {drumsOpen && (
+        <DrumMachineModal
+          drums={drums}
+          tempo={song.tempo}
+          onChangeDrums={(updater) => {
+            setSong((prev) =>
+              normalizeProject({
+                ...prev,
+                drums: updater(prev.drums ?? createDefaultDrumSettings()),
+              })
+            );
+          }}
+          onClose={() => setDrumsOpen(false)}
+        />
+      )}
+
+      {/* Saved Projects Modal */}
       {projectsOpen && (
         <ProjectsModal
           currentSongId={song.id}
           savedSongs={savedSongs}
           onLoadSong={(loaded) => {
             stopPlayback();
-            setSong(loaded);
+            const normalized = normalizeProject(loaded);
+            setSong(normalized);
             setUndoStack([]);
-            const inst = getTargetInstrument(loaded.targetInstrumentId);
+            const inst = getTargetInstrument(normalized.targetInstrumentId);
             setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
             setProjectsOpen(false);
           }}
           onCreateNewSong={() => {
             stopPlayback();
-            setSong(createEmptySong(song.targetInstrumentId));
+            const fresh = createEmptySong(song.targetInstrumentId);
+            setSong(fresh);
             setUndoStack([]);
             setProjectsOpen(false);
           }}
           onDeleteSavedSong={(id) => {
             setSavedSongs((prev) => {
-              const filtered = prev.filter((s) => s.id !== id);
+              const remaining = prev.filter((s) => s.id !== id);
+              if (remaining.length === 0) return prev;
               try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
               } catch {
                 // Ignore
               }
-              if (song.id === id && filtered.length > 0) {
-                setSong(filtered[0]);
+              if (song.id === id) {
+                setSong(normalizeProject(remaining[0]));
               }
-              return filtered;
+              return remaining;
             });
           }}
           onClose={() => setProjectsOpen(false)}
         />
       )}
 
-      {/* Dark Guitar Pro 5 (.gp5) Export Modal */}
+      {/* Export .gp5 Modal */}
       {exportOpen && (
         <ExportGP5Modal
           song={song}

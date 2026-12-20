@@ -39,8 +39,11 @@ jobs:
             let xml = fs.readFileSync(p, "utf8");
             if (!xml.includes("android:screenOrientation")) {
               xml = xml.replace("<activity", "<activity\n            android:screenOrientation=\"sensorLandscape\"");
-              fs.writeFileSync(p, xml, "utf8");
             }
+            if (!xml.includes("android.permission.RECORD_AUDIO")) {
+              xml = xml.replace("<application", "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n    <application");
+            }
+            fs.writeFileSync(p, xml, "utf8");
           '
 
       - name: Compiler l'APK Android

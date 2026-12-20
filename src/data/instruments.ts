@@ -1,5 +1,9 @@
 import type {
   ChordModeType,
+  CustomSamplerInstrument,
+  DrumLaneId,
+  DrumPattern,
+  DrumSettings,
   NoteDurationValue,
   SongProject,
   SoundCategory,
@@ -7,21 +11,79 @@ import type {
   TargetInstrument,
 } from '../types/music';
 
+export const TRACK_COLORS = [
+  '#F59E0B', // Warm Amber
+  '#0EA5E9', // Sky Blue
+  '#8B5CF6', // Vivid Violet
+  '#10B981', // Emerald
+  '#EC4899', // Rose Pink
+  '#EF4444', // Coral Red
+];
+
+/**
+ * Intuitive Boomwhacker / Do-Ré-Mi color palette so every piano key matches its tablature note color!
+ */
+export interface NoteColorInfo {
+  pitchClass: number;
+  frName: string;
+  enName: string;
+  hex: string;
+  softBg: string;
+  darkText: string;
+}
+
+const PITCH_CLASS_COLORS: NoteColorInfo[] = [
+  { pitchClass: 0, frName: 'Do', enName: 'C', hex: '#EF4444', softBg: '#FEE2E2', darkText: '#991B1B' },
+  { pitchClass: 1, frName: 'Do#', enName: 'C#', hex: '#DC2626', softBg: '#FEE2E2', darkText: '#991B1B' },
+  { pitchClass: 2, frName: 'Ré', enName: 'D', hex: '#F97316', softBg: '#FFEDD5', darkText: '#9A3412' },
+  { pitchClass: 3, frName: 'Ré#', enName: 'D#', hex: '#EA580C', softBg: '#FFEDD5', darkText: '#9A3412' },
+  { pitchClass: 4, frName: 'Mi', enName: 'E', hex: '#EAB308', softBg: '#FEF9C3', darkText: '#854D0E' },
+  { pitchClass: 5, frName: 'Fa', enName: 'F', hex: '#10B981', softBg: '#D1FAE5', darkText: '#065F46' },
+  { pitchClass: 6, frName: 'Fa#', enName: 'F#', hex: '#059669', softBg: '#D1FAE5', darkText: '#065F46' },
+  { pitchClass: 7, frName: 'Sol', enName: 'G', hex: '#06B6D4', softBg: '#CFFAFE', darkText: '#155E75' },
+  { pitchClass: 8, frName: 'Sol#', enName: 'G#', hex: '#0891B2', softBg: '#CFFAFE', darkText: '#155E75' },
+  { pitchClass: 9, frName: 'La', enName: 'A', hex: '#3B82F6', softBg: '#DBEAFE', darkText: '#1E40AF' },
+  { pitchClass: 10, frName: 'La#', enName: 'A#', hex: '#2563EB', softBg: '#DBEAFE', darkText: '#1E40AF' },
+  { pitchClass: 11, frName: 'Si', enName: 'B', hex: '#8B5CF6', softBg: '#EDE9FE', darkText: '#5B21B6' },
+];
+
+export function getNoteColorInfo(midi: number): NoteColorInfo {
+  const pc = ((midi % 12) + 12) % 12;
+  return PITCH_CLASS_COLORS[pc];
+}
+
+export function buildCustomSamplerPreset(sampler: CustomSamplerInstrument): SoundPreset {
+  return {
+    id: `custom:${sampler.id}`,
+    name: `🎙 ${sampler.name}`,
+    category: 'vocals',
+    categoryLabel: 'Mon Micro (Sampleur)',
+    engine: 'custom_sampler',
+    soundfontName: 'choir_aahs',
+    gmProgram: 52,
+    description: 'Son enregistré avec votre micro, jouable sur toutes les touches du clavier',
+    brightness: 0.7,
+    decay: Math.max(0.8, sampler.durationSec),
+    attack: 0.015,
+  };
+}
+
 export const SOUND_CATEGORIES: { id: SoundCategory; label: string }[] = [
-  { id: 'pianos', label: 'Pianos & Claviers' },
+  { id: 'pianos', label: 'Pianos & Orgues' },
   { id: 'guitars', label: 'Guitares' },
   { id: 'ukulele_strings', label: 'Ukulélé & Cordes' },
-  { id: 'synths', label: 'Synthétiseurs' },
   { id: 'orchestra', label: 'Orchestre & Vents' },
+  { id: 'vocals', label: 'Voix & Chœurs' },
+  { id: 'synths', label: 'Synthétiseurs' },
 ];
 
 export const SOUND_PRESETS: SoundPreset[] = [
-  // Pianos & Claviers
+  // Pianos & Orgues
   {
     id: 'grand_piano',
     name: 'Piano à Queue',
     category: 'pianos',
-    categoryLabel: 'Pianos & Claviers',
+    categoryLabel: 'Pianos & Orgues',
     engine: 'piano',
     soundfontName: 'acoustic_grand_piano',
     useSplendidPiano: true,
@@ -35,7 +97,7 @@ export const SOUND_PRESETS: SoundPreset[] = [
     id: 'rhodes_ep',
     name: 'Piano Électrique Rhodes',
     category: 'pianos',
-    categoryLabel: 'Pianos & Claviers',
+    categoryLabel: 'Pianos & Orgues',
     engine: 'epiano',
     soundfontName: 'electric_piano_1',
     gmProgram: 4,
@@ -45,10 +107,49 @@ export const SOUND_PRESETS: SoundPreset[] = [
     attack: 0.008,
   },
   {
+    id: 'church_organ',
+    name: 'Orgue de Cathédrale',
+    category: 'pianos',
+    categoryLabel: 'Pianos & Orgues',
+    engine: 'organ',
+    soundfontName: 'church_organ',
+    gmProgram: 19,
+    description: 'Grand orgue à tuyaux majestueux et profond',
+    brightness: 0.7,
+    decay: 3.6,
+    attack: 0.03,
+  },
+  {
+    id: 'hammond_organ',
+    name: 'Orgue Hammond',
+    category: 'pianos',
+    categoryLabel: 'Pianos & Orgues',
+    engine: 'organ',
+    soundfontName: 'drawbar_organ',
+    gmProgram: 16,
+    description: 'Orgue à tirettes jazz, gospel et soul soutenu',
+    brightness: 0.65,
+    decay: 3.5,
+    attack: 0.015,
+  },
+  {
+    id: 'rock_organ',
+    name: 'Orgue Rock Vintage',
+    category: 'pianos',
+    categoryLabel: 'Pianos & Orgues',
+    engine: 'organ',
+    soundfontName: 'rock_organ',
+    gmProgram: 18,
+    description: 'Orgue électrique énergique et chaleureux pour le rock',
+    brightness: 0.76,
+    decay: 3.2,
+    attack: 0.012,
+  },
+  {
     id: 'harpsichord',
     name: 'Clavecin Baroque',
     category: 'pianos',
-    categoryLabel: 'Pianos & Claviers',
+    categoryLabel: 'Pianos & Orgues',
     engine: 'harpsichord',
     soundfontName: 'harpsichord',
     gmProgram: 6,
@@ -58,23 +159,10 @@ export const SOUND_PRESETS: SoundPreset[] = [
     attack: 0.003,
   },
   {
-    id: 'hammond_organ',
-    name: 'Orgue Hammond',
-    category: 'pianos',
-    categoryLabel: 'Pianos & Claviers',
-    engine: 'organ',
-    soundfontName: 'drawbar_organ',
-    gmProgram: 16,
-    description: 'Orgue à tirettes harmoniques soutenu',
-    brightness: 0.65,
-    decay: 3.5,
-    attack: 0.015,
-  },
-  {
     id: 'celesta',
     name: 'Célesta',
     category: 'pianos',
-    categoryLabel: 'Pianos & Claviers',
+    categoryLabel: 'Pianos & Orgues',
     engine: 'celesta',
     soundfontName: 'celesta',
     gmProgram: 8,
@@ -208,6 +296,19 @@ export const SOUND_PRESETS: SoundPreset[] = [
 
   // Orchestre & Vents
   {
+    id: 'bagpipe',
+    name: 'Cornemuse Écossaise',
+    category: 'orchestra',
+    categoryLabel: 'Orchestre & Vents',
+    engine: 'bagpipe',
+    soundfontName: 'bagpipe',
+    gmProgram: 109,
+    description: 'Véritable cornemuse celtique traditionnelle enregistrée',
+    brightness: 0.78,
+    decay: 3.4,
+    attack: 0.04,
+  },
+  {
     id: 'violin_solo',
     name: 'Violon Solo',
     category: 'orchestra',
@@ -275,6 +376,60 @@ export const SOUND_PRESETS: SoundPreset[] = [
     detune: 14,
   },
 
+  // Voix & Chœurs (Vrais enregistrements choraux)
+  {
+    id: 'choir_aahs',
+    name: 'Chœur Studio (Aahs)',
+    category: 'vocals',
+    categoryLabel: 'Voix & Chœurs',
+    engine: 'choir',
+    soundfontName: 'choir_aahs',
+    gmProgram: 52,
+    description: 'Vraies voix chorales harmonieuses chantant « Aah »',
+    brightness: 0.58,
+    decay: 3.4,
+    attack: 0.12,
+  },
+  {
+    id: 'voice_oohs',
+    name: 'Voix Douces (Oohs)',
+    category: 'vocals',
+    categoryLabel: 'Voix & Chœurs',
+    engine: 'choir',
+    soundfontName: 'voice_oohs',
+    gmProgram: 53,
+    description: 'Voix humaines douces et veloutées chantant « Ooh »',
+    brightness: 0.5,
+    decay: 3.2,
+    attack: 0.1,
+  },
+  {
+    id: 'angelic_choir',
+    name: 'Chœur Angélique',
+    category: 'vocals',
+    categoryLabel: 'Voix & Chœurs',
+    engine: 'choir',
+    soundfontName: 'pad_4_choir',
+    gmProgram: 91,
+    description: 'Chœur aérien et cinématique idéal en nappes d’accords',
+    brightness: 0.62,
+    decay: 3.8,
+    attack: 0.18,
+  },
+  {
+    id: 'vocal_lead',
+    name: 'Voix Mélodique',
+    category: 'vocals',
+    categoryLabel: 'Voix & Chœurs',
+    engine: 'choir',
+    soundfontName: 'lead_6_voice',
+    gmProgram: 85,
+    description: 'Timbre vocal expressif pensé pour jouer des mélodies',
+    brightness: 0.66,
+    decay: 2.8,
+    attack: 0.05,
+  },
+
   // Synthétiseurs
   {
     id: 'synth_pad',
@@ -332,6 +487,147 @@ export const SOUND_PRESETS: SoundPreset[] = [
   },
 ];
 
+// Helper to create a 16-step boolean lane from hit indices (0..15)
+function stepsFrom(hits: number[]): boolean[] {
+  const arr = Array<boolean>(16).fill(false);
+  for (const idx of hits) {
+    if (idx >= 0 && idx < 16) arr[idx] = true;
+  }
+  return arr;
+}
+
+export const DRUM_LANES: { id: DrumLaneId; label: string; short: string; color: string }[] = [
+  { id: 'kick', label: 'Grosse Caisse', short: 'Kick', color: '#F5A642' },
+  { id: 'snare', label: 'Caisse Claire', short: 'Snare', color: '#FB7185' },
+  { id: 'hihat', label: 'Charley Fermé', short: 'HH', color: '#38BDF8' },
+  { id: 'openhat', label: 'Charley Ouvert', short: 'Open', color: '#22D3EE' },
+  { id: 'clap', label: 'Clap / Rim', short: 'Clap', color: '#A78BFA' },
+  { id: 'tom', label: 'Tom Studio', short: 'Tom', color: '#34D399' },
+];
+
+export const DRUM_PATTERNS: DrumPattern[] = [
+  {
+    id: 'pop_rock',
+    name: 'Pop / Rock',
+    style: 'Polyvalent',
+    kitId: 'LM-2',
+    steps: {
+      kick: stepsFrom([0, 8, 10]),
+      snare: stepsFrom([4, 12]),
+      hihat: stepsFrom([0, 2, 4, 6, 8, 10, 12, 14]),
+      openhat: stepsFrom([14]),
+      clap: stepsFrom([]),
+      tom: stepsFrom([]),
+    },
+  },
+  {
+    id: 'acoustic_uku',
+    name: 'Acoustique / Ukulélé',
+    style: 'Doux & Naturel',
+    kitId: 'LM-2',
+    steps: {
+      kick: stepsFrom([0, 6, 10]),
+      snare: stepsFrom([4, 12]),
+      hihat: stepsFrom([0, 2, 4, 6, 8, 10, 12, 14]),
+      openhat: stepsFrom([]),
+      clap: stepsFrom([12]),
+      tom: stepsFrom([14]),
+    },
+  },
+  {
+    id: 'ballad_slow',
+    name: 'Ballade Douce',
+    style: 'Piano & Voix',
+    kitId: 'LM-2',
+    steps: {
+      kick: stepsFrom([0, 8]),
+      snare: stepsFrom([4, 12]),
+      hihat: stepsFrom([0, 4, 8, 12]),
+      openhat: stepsFrom([14]),
+      clap: stepsFrom([]),
+      tom: stepsFrom([15]),
+    },
+  },
+  {
+    id: 'celtic_march',
+    name: 'Celtique / Marche',
+    style: 'Cornemuse & Harpe',
+    kitId: 'LM-2',
+    steps: {
+      kick: stepsFrom([0, 4, 8, 12]),
+      snare: stepsFrom([0, 3, 4, 8, 11, 12, 14, 15]),
+      hihat: stepsFrom([]),
+      openhat: stepsFrom([]),
+      clap: stepsFrom([]),
+      tom: stepsFrom([6, 14]),
+    },
+  },
+  {
+    id: 'reggae_island',
+    name: 'Reggae / Îles',
+    style: 'Offbeat',
+    kitId: 'LM-2',
+    steps: {
+      kick: stepsFrom([0, 8]),
+      snare: stepsFrom([8]),
+      hihat: stepsFrom([2, 6, 10, 14]),
+      openhat: stepsFrom([14]),
+      clap: stepsFrom([4, 12]),
+      tom: stepsFrom([15]),
+    },
+  },
+  {
+    id: 'funk_groove',
+    name: 'Funk Groove',
+    style: 'Syncopé',
+    kitId: 'TR-808',
+    steps: {
+      kick: stepsFrom([0, 3, 8, 10]),
+      snare: stepsFrom([4, 12]),
+      hihat: stepsFrom([0, 2, 4, 6, 8, 10, 12, 14]),
+      openhat: stepsFrom([6, 14]),
+      clap: stepsFrom([4, 12]),
+      tom: stepsFrom([15]),
+    },
+  },
+  {
+    id: 'electro_dance',
+    name: 'Électro / Dance',
+    style: '4 temps',
+    kitId: 'TR-808',
+    steps: {
+      kick: stepsFrom([0, 4, 8, 12]),
+      snare: stepsFrom([]),
+      hihat: stepsFrom([0, 4, 8, 12]),
+      openhat: stepsFrom([2, 6, 10, 14]),
+      clap: stepsFrom([4, 12]),
+      tom: stepsFrom([14]),
+    },
+  },
+];
+
+export function cloneDrumSteps(steps: Record<DrumLaneId, boolean[]>): Record<DrumLaneId, boolean[]> {
+  return {
+    kick: [...steps.kick],
+    snare: [...steps.snare],
+    hihat: [...steps.hihat],
+    openhat: [...steps.openhat],
+    clap: [...steps.clap],
+    tom: [...steps.tom],
+  };
+}
+
+export function createDefaultDrumSettings(): DrumSettings {
+  const pat = DRUM_PATTERNS[1]; // Acoustique / Ukulélé by default
+  return {
+    enabled: false,
+    kitId: pat.kitId,
+    patternId: pat.id,
+    volume: 0.78,
+    steps: cloneDrumSteps(pat.steps),
+  };
+}
+
 export const TARGET_INSTRUMENTS: TargetInstrument[] = [
   {
     id: 'guitar_std',
@@ -340,7 +636,6 @@ export const TARGET_INSTRUMENTS: TargetInstrument[] = [
     shortName: 'Guitare 6c',
     tuningLabel: 'E A D G B e',
     stringCount: 6,
-    // String 1 (high E4 = 64) down to String 6 (low E2 = 40)
     tuning: [64, 59, 55, 50, 45, 40],
     stringLabels: ['e', 'B', 'G', 'D', 'A', 'E'],
     fretCount: 22,
@@ -389,7 +684,6 @@ export const TARGET_INSTRUMENTS: TargetInstrument[] = [
     shortName: 'Ukulélé',
     tuningLabel: 'g C E A',
     stringCount: 4,
-    // String 1 = A4 (69), String 2 = E4 (64), String 3 = C4 (60), String 4 = G4 (67)
     tuning: [69, 64, 60, 67],
     stringLabels: ['A', 'E', 'C', 'g'],
     fretCount: 18,

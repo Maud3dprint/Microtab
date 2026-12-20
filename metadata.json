@@ -1,6 +1,6 @@
 {
   "name": "MicroTab — Clavier MIDI & Tablature GP5",
   "description": "Studio tactile pour tablette inspiré du contrôleur MicroLab : jouez avec tous les sons d'instruments et générez automatiquement des tablatures guitare ou ukulélé exportables en Guitar Pro 5 (.gp5).",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

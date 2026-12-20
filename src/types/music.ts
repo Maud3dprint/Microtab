@@ -2,8 +2,9 @@ export type SoundCategory =
   | 'pianos'
   | 'guitars'
   | 'ukulele_strings'
-  | 'synths'
-  | 'orchestra';
+  | 'orchestra'
+  | 'vocals'
+  | 'synths';
 
 export type SynthEngineType =
   | 'piano'
@@ -27,7 +28,10 @@ export type SynthEngineType =
   | 'strings'
   | 'flute'
   | 'brass'
-  | 'accordion';
+  | 'accordion'
+  | 'bagpipe'
+  | 'choir'
+  | 'custom_sampler';
 
 export interface SoundPreset {
   id: string;
@@ -126,6 +130,67 @@ export interface TimeSignature {
   denominator: number;
 }
 
+export interface SongTrack {
+  id: string;
+  name: string;
+  soundPresetId: string;
+  targetInstrumentId: TargetInstrumentId;
+  measures: TabMeasure[];
+  muted: boolean;
+  volume: number; // 0..1
+  color: string;
+}
+
+/**
+ * Recorded microphone audio track (voice, real guitar/ukulele, percussion, ambient noise)
+ * that plays back in sync with instrument tracks and drums.
+ */
+export interface AudioClipTrack {
+  id: string;
+  name: string;
+  dataUrl: string;
+  durationSec: number;
+  muted: boolean;
+  volume: number; // 0..1
+  color: string;
+  waveform: number[];
+}
+
+/**
+ * Recorded microphone sound turned into a playable chromatic keyboard instrument!
+ */
+export interface CustomSamplerInstrument {
+  id: string;
+  name: string;
+  dataUrl: string;
+  rootMidi: number;
+  trimStartSec: number;
+  durationSec: number;
+  waveform: number[];
+}
+
+export type DrumKitId = 'LM-2' | 'TR-808';
+
+export type DrumLaneId = 'kick' | 'snare' | 'hihat' | 'openhat' | 'clap' | 'tom';
+
+export interface DrumPattern {
+  id: string;
+  name: string;
+  style: string;
+  kitId: DrumKitId;
+  steps: Record<DrumLaneId, boolean[]>; // 16 sixteenth steps per bar
+}
+
+export interface DrumSettings {
+  enabled: boolean;
+  kitId: DrumKitId;
+  patternId: string;
+  volume: number; // 0..1
+  steps: Record<DrumLaneId, boolean[]>;
+}
+
+export type ColorDisplayMode = 'notes' | 'dynamics';
+
 export interface SongProject {
   id: string;
   title: string;
@@ -137,6 +202,16 @@ export interface SongProject {
   soundPresetId: string;
   targetInstrumentId: TargetInstrumentId;
   measures: TabMeasure[];
+  /** Multi-track layers (each with its own sound, volume, mute, and tablature) */
+  tracks?: SongTrack[];
+  /** Currently active track shown on the tablature & recorded by the piano */
+  activeTrackId?: string;
+  /** Recorded microphone audio tracks (voice, real instruments, sound effects) */
+  audioClips?: AudioClipTrack[];
+  /** Custom recorded sounds playable chromatically on the piano keyboard */
+  customSamplers?: CustomSamplerInstrument[];
+  /** Integrated studio drum machine pattern & state */
+  drums?: DrumSettings;
   updatedAt: number;
 }
 

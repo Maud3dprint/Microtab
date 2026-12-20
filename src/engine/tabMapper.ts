@@ -405,3 +405,203 @@ export function quantizeDurationFromMs(elapsedMs: number, bpm: number): NoteDura
   if (ratio >= 0.36) return 1; // Eighth
   return 2; // Sixteenth
 }
+
+/**
+ * Computes total musical length of a measure array in 16th-note steps.
+ */
+export function getMeasuresTotalSixteenths(measures: TabMeasure[]): number {
+  let total = 0;
+  for (const m of measures) {
+    for (const b of m.beats) {
+      total += getDurationSixteenths(b.duration, b.dotted);
+    }
+  }
+  return total;
+}
+
+/**
+ * Splits a positive number of 16th-note steps into standard musical rest beats.
+ */
+function buildRestBeatsForSteps(steps: number): TabBeat[] {
+  const out: TabBeat[] = [];
+  let rem = Math.max(0, Math.round(steps));
+  const units: { size: number; dur: NoteDurationValue }[] = [
+    { size: 16, dur: -2 },
+    { size: 8, dur: -1 },
+    { size: 4, dur: 0 },
+    { size: 2, dur: 1 },
+    { size: 1, dur: 2 },
+  ];
+  for (const u of units) {
+    while (rem >= u.size) {
+      out.push({
+        id: createId('rest'),
+        duration: u.dur,
+        isRest: true,
+        notes: [],
+      });
+      rem -= u.size;
+    }
+  }
+  return out;
+}
+
+/**
+ * Inserts or merges a live-recorded overdub beat at an exact 16th-note timeline position,
+ * automatically padding intermediate gaps with rests so Track 2 stays 100% locked in sync
+ * with Track 1 and the Drum Machine.
+ */
+export function insertBeatAtSixteenthStep(
+  measures: TabMeasure[],
+  targetStep: number,
+  notes: TabNote[],
+  duration: NoteDurationValue,
+  chordLabel: string | undefined,
+  ts: TimeSignature
+): TabMeasure[] {
+  const cap = getMeasureCapacitySixteenths(ts);
+  const clampedTarget = Math.max(0, Math.round(targetStep));
+
+  // Flatten existing beats into a clean sparse map keyed by start 16th-note offset
+  const events = new Map<number, TabBeat>();
+  let cursor = 0;
+  for (const m of measures) {
+    for (const b of m.beats) {
+      if (!b.isRest && b.notes.length > 0) {
+        events.set(cursor, {
+          ...b,
+          notes: [...b.notes],
+        });
+      }
+      cursor += getDurationSixteenths(b.duration, b.dotted);
+    }
+  }
+
+  // Merge if a note already sits at this exact quantized step, else place new beat
+  const existing = events.get(clampedTarget);
+  if (existing) {
+    const mergedNotes = [...existing.notes];
+    for (const n of notes) {
+      if (!mergedNotes.some((e) => e.string === n.string && e.fret === n.fret)) {
+        mergedNotes.push(n);
+      }
+    }
+    events.set(clampedTarget, {
+      ...existing,
+      notes: mergedNotes,
+      chordLabel: chordLabel ?? existing.chordLabel,
+    });
+  } else {
+    events.set(clampedTarget, {
+      id: createId('od'),
+      duration,
+      isRest: false,
+      notes,
+      chordLabel,
+    });
+  }
+
+  // Rebuild clean bar-aligned TabMeasure[] from sorted events
+  const sortedSteps = Array.from(events.keys()).sort((a, b) => a - b);
+  const lastStep = sortedSteps[sortedSteps.length - 1] ?? 0;
+  const lastBeatDur = getDurationSixteenths(events.get(lastStep)!.duration);
+  const totalBars = Math.max(1, Math.ceil((lastStep + lastBeatDur) / cap));
+
+  const rebuilt: TabMeasure[] = [];
+  for (let bar = 0; bar < totalBars; bar++) {
+    const barStart = bar * cap;
+    const barEnd = barStart + cap;
+    const barBeats: TabBeat[] = [];
+    let pos = barStart;
+
+    const barEventSteps = sortedSteps.filter((s) => s >= barStart && s < barEnd);
+    for (let i = 0; i < barEventSteps.length; i++) {
+      const evStep = barEventSteps[i];
+      if (evStep > pos) {
+        barBeats.push(...buildRestBeatsForSteps(evStep - pos));
+        pos = evStep;
+      }
+      const ev = events.get(evStep)!;
+      const nextStep = i + 1 < barEventSteps.length ? barEventSteps[i + 1] : barEnd;
+      const maxFit = Math.max(1, nextStep - pos);
+      const desired = getDurationSixteenths(ev.duration, ev.dotted);
+      let finalDur: NoteDurationValue = ev.duration;
+      if (desired > maxFit) {
+        if (maxFit >= 8) finalDur = -1;
+        else if (maxFit >= 4) finalDur = 0;
+        else if (maxFit >= 2) finalDur = 1;
+        else finalDur = 2;
+      }
+      barBeats.push({
+        ...ev,
+        duration: finalDur,
+        dotted: false,
+      });
+      pos += getDurationSixteenths(finalDur);
+    }
+
+    if (pos < barEnd) {
+      barBeats.push(...buildRestBeatsForSteps(barEnd - pos));
+    }
+
+    rebuilt.push({
+      id: measures[bar]?.id ?? createId('m'),
+      beats: barBeats,
+    });
+  }
+
+  return rebuilt;
+}
+
+/**
+ * Updates a specific beat's musical duration (e.g. when the user releases a held piano key)
+ * and re-flows measures cleanly if the lengthened note overflows the measure capacity.
+ */
+export function updateBeatDurationInMeasures(
+  measures: TabMeasure[],
+  beatId: string,
+  newDuration: NoteDurationValue,
+  ts: TimeSignature
+): TabMeasure[] {
+  const cap = getMeasureCapacitySixteenths(ts);
+  let found = false;
+  const flatBeats: TabBeat[] = [];
+  for (const m of measures) {
+    for (const b of m.beats) {
+      if (b.id === beatId) {
+        found = true;
+        flatBeats.push({ ...b, duration: newDuration, dotted: false });
+      } else {
+        flatBeats.push(b);
+      }
+    }
+  }
+  if (!found) return measures;
+
+  const repacked: TabMeasure[] = [{ id: measures[0]?.id ?? createId('m'), beats: [] }];
+  let currentUsed = 0;
+
+  for (const b of flatBeats) {
+    const size = getDurationSixteenths(b.duration, b.dotted);
+    if (currentUsed > 0 && currentUsed + size > cap + 0.001) {
+      const nextIdx = repacked.length;
+      repacked.push({ id: measures[nextIdx]?.id ?? createId('m'), beats: [b] });
+      currentUsed = size;
+    } else {
+      repacked[repacked.length - 1].beats.push(b);
+      currentUsed += size;
+      if (currentUsed >= cap - 0.001) {
+        currentUsed = 0;
+        const nextIdx = repacked.length;
+        repacked.push({ id: measures[nextIdx]?.id ?? createId('m'), beats: [] });
+      }
+    }
+  }
+
+  // Remove trailing empty measure if we already have at least one populated measure
+  while (repacked.length > 1 && repacked[repacked.length - 1].beats.length === 0) {
+    repacked.pop();
+  }
+
+  return repacked;
+}
