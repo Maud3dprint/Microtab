@@ -1,0 +1,9 @@
+{
+  "name": "MicroTab",
+  "short_name": "MicroTab",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#121318",
+  "theme_color": "#121318"
+}
