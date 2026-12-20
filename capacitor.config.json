@@ -1,0 +1,8 @@
+{
+  "appId": "com.microtab.studio",
+  "appName": "MicroTab",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true
+  }
+}
