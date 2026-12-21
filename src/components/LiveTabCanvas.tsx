@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Minus, Plus, Undo2, VolumeX, X } from 'lucide-react';
+import { Mic, Plus, Trash2, Undo2, VolumeX, X } from 'lucide-react';
 import type {
   AudioClipTrack,
   ColorDisplayMode,
@@ -34,13 +34,9 @@ interface LiveTabCanvasProps {
   isOverdubbing: boolean;
   overdubCountIn: number | null;
   playingPosition: { measureIndex: number; beatIndex: number } | null;
-  baseOctave: number;
-  onChangeOctave: (oct: number) => void;
-  selectedDuration: NoteDurationValue;
-  onChangeDuration: (dur: NoteDurationValue) => void;
-  onInsertRest: () => void;
   onUndo: () => void;
   canUndo: boolean;
+  onClearTrack: () => void;
   onAuditionBeat: (beat: TabBeat) => void;
   onUpdateNote: (
     measureIndex: number,
@@ -100,13 +96,9 @@ export function LiveTabCanvas({
   isOverdubbing,
   overdubCountIn,
   playingPosition,
-  baseOctave,
-  onChangeOctave,
-  selectedDuration,
-  onChangeDuration,
-  onInsertRest,
   onUndo,
   canUndo,
+  onClearTrack,
   onAuditionBeat,
   onUpdateNote,
   onDeleteBeat,
@@ -174,16 +166,16 @@ export function LiveTabCanvas({
   })();
 
   const stringCount = instrument.stringCount;
-  const rowHeight = stringCount <= 4 ? 23 : stringCount <= 6 ? 16 : 14;
+  const rowHeight = stringCount <= 4 ? 19 : stringCount <= 6 ? 14 : 12;
   const staffHeight = rowHeight * (stringCount - 1);
 
   return (
     <section
       aria-label="Tablature Live Colorée"
-      className="px-2 sm:px-3 pt-1.5 pb-1 shrink-0 flex flex-col"
+      className="px-2 sm:px-3 pt-1 pb-0.5 shrink-0 flex flex-col"
     >
       <div
-        className={`bg-white border-2 rounded-2xl px-3 sm:px-4 py-1.5 flex flex-col gap-1 shadow-xs transition-colors ${
+        className={`bg-white border-2 rounded-2xl px-2.5 sm:px-3.5 py-1 flex flex-col gap-0.5 shadow-xs transition-colors ${
           isOverdubbing ? 'border-red-400 bg-red-50/20' : 'border-slate-200'
         }`}
         style={!isOverdubbing ? { borderLeftWidth: '5px', borderLeftColor: activeTrackColor } : undefined}
@@ -243,93 +235,50 @@ export function LiveTabCanvas({
             <button
               type="button"
               onClick={onQuickAddTrack}
-              className="h-7 px-2.5 rounded-lg border border-dashed border-slate-300 hover:border-sky-400 hover:text-sky-700 text-xs font-bold text-slate-600 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-7 px-2.5 rounded-xl border border-dashed border-slate-300 hover:border-sky-400 hover:text-sky-700 text-xs font-bold text-slate-600 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Piste</span>
+              <span>Ajouter</span>
             </button>
 
             {isOverdubbing && (
               <span className="ml-1 text-xs font-extrabold text-red-600 whitespace-nowrap animate-pulse">
                 {overdubCountIn !== null
-                  ? `Prêt… ${overdubCountIn}`
-                  : `● Enregistrement sur ${soundName}`}
+                  ? `Prêt… ${overdubCountIn} !`
+                  : `● Enregistrement (${soundName})`}
               </span>
             )}
           </div>
 
-          {/* Minimalist Quick Controls: Octave, Auto/Fixed Duration Hint, Rest, Undo */}
+          {/* Ultra-Simple Right Controls: Undo & Clear */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Octave Shift */}
-            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg px-0.5">
-              <button
-                type="button"
-                onClick={() => onChangeOctave(Math.max(1, baseOctave - 1))}
-                aria-label="Octave inférieure"
-                className="w-7 h-7 flex items-center justify-center text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <span className="font-mono-tab text-[11px] font-bold text-slate-700 px-1 whitespace-nowrap">
-                Oct {baseOctave}
-              </span>
-              <button
-                type="button"
-                onClick={() => onChangeOctave(Math.min(5, baseOctave + 1))}
-                aria-label="Octave supérieure"
-                className="w-7 h-7 flex items-center justify-center text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Show duration selector only when Fixed mode, otherwise clear Auto hold-length indicator */}
-            {!holdDurationAuto ? (
-              <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5">
-                {DURATION_OPTIONS.filter((d) => d.value >= -1).map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onChangeDuration(opt.value)}
-                    className={`h-6 px-2 rounded-md font-mono-tab text-[11px] font-bold transition-colors cursor-pointer ${
-                      selectedDuration === opt.value
-                        ? 'bg-white text-amber-700 shadow-xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    {opt.shortLabel}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <span className="hidden lg:inline-flex items-center h-7 px-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
-                Durée = temps d’appui
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={onInsertRest}
-              className="h-7 px-2.5 rounded-lg bg-slate-100 border border-slate-200 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap"
-            >
-              Silence
-            </button>
-
             <button
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
               aria-label="Annuler la dernière note"
-              title="Annuler"
-              className="h-7 w-7 rounded-lg bg-slate-100 border border-slate-200 hover:bg-slate-200 disabled:opacity-35 text-slate-700 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+              className="h-7 px-2.5 rounded-xl bg-slate-100 border border-slate-200 hover:bg-slate-200 disabled:opacity-35 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
             >
               <Undo2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Annuler</span>
             </button>
+
+            {timelineBeats.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearTrack}
+                aria-label="Vider la piste"
+                title="Vider"
+                className="h-7 w-7 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Bright, Crisp Horizontal Staff with Color-Coded Notes & Length Bars */}
-        <div className="relative flex items-stretch select-none pt-3 pb-1">
+        <div className="relative flex items-stretch select-none pt-2 pb-0.5">
           {/* Fixed Left String Names Column */}
           <div
             className="w-8 shrink-0 flex flex-col justify-between pr-2.5 border-r-2 border-slate-300 z-10"
@@ -338,7 +287,7 @@ export function LiveTabCanvas({
             {instrument.stringLabels.map((lbl, idx) => (
               <span
                 key={`${instrument.id}-${idx}`}
-                className="font-mono-tab text-sm font-extrabold text-slate-700 leading-none text-right"
+                className="font-mono-tab text-xs sm:text-sm font-extrabold text-slate-700 leading-none text-right"
               >
                 {lbl}
               </span>
@@ -354,7 +303,7 @@ export function LiveTabCanvas({
               className="relative min-w-full"
               style={{
                 width: `${totalCanvasWidth}px`,
-                height: `${staffHeight + 46}px`,
+                height: `${staffHeight + 38}px`,
               }}
             >
               {/* Horizontal String Lines */}
@@ -374,13 +323,13 @@ export function LiveTabCanvas({
                 ))}
               </div>
 
-              {/* Friendly Empty State */}
+              {/* Friendly Child-Proof Empty State */}
               {timelineBeats.length === 0 && (
                 <div
-                  className="absolute left-4 text-xs font-medium text-slate-500"
-                  style={{ top: `${staffHeight / 2 + 4}px` }}
+                  className="absolute left-4 text-xs sm:text-sm font-bold text-slate-400"
+                  style={{ top: `${Math.max(10, staffHeight / 2 + 2)}px` }}
                 >
-                  Appuyez sur les touches colorées du piano : restez appuyé plus longtemps pour faire une note longue !
+                  Appuie sur les touches de couleur en bas pour jouer ta musique !
                 </div>
               )}
 

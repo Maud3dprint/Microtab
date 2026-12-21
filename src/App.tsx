@@ -26,7 +26,6 @@ import {
   buildTabNotesFromMidi,
   createId,
   detectChordName,
-  fitMidiToInstrument,
   getMeasuresTotalSixteenths,
   insertBeatAtSixteenthStep,
   quantizeDurationFromMs,
@@ -220,10 +219,13 @@ export default function App() {
     beatIndex: number;
   } | null>(null);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
-  const [velocitySensitivity, setVelocitySensitivity] = useState<'height' | 'fixed'>('height');
+  const [velocitySensitivity, setVelocitySensitivity] = useState<'height' | 'fixed'>('fixed');
   const [holdDurationAuto, setHoldDurationAuto] = useState(true);
   const [colorMode, setColorMode] = useState<ColorDisplayMode>('notes');
-  const [baseOctave, setBaseOctave] = useState(4);
+  const [baseOctave, setBaseOctave] = useState(() => {
+    const initial = loadSavedProjects()[0];
+    return getSoundPreset(initial.soundPresetId).defaultOctave;
+  });
   const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(1);
   const [pressedKeys, setPressedKeys] = useState<Map<number, number>>(new Map());
   const [masterVolume, setMasterVolume] = useState(0.86);
@@ -517,10 +519,9 @@ export default function App() {
 
   const handleKeyDown = useCallback(
     (midi: number, velocity = 86) => {
-      const inst = getTargetInstrument(songRef.current.targetInstrumentId);
-      const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
+      // Play the true authentic pitch of the pressed piano key for the chosen instrument!
       const now = performance.now();
-      audioEngine.noteOn(fittedMidi, velocity);
+      audioEngine.noteOn(midi, velocity);
       setPressedKeys((prev) => {
         const next = new Map(prev);
         next.set(midi, velocity);
@@ -544,7 +545,7 @@ export default function App() {
           pendingCaptureRef.current.overdubStep = Math.max(0, rawStep);
         }
 
-        pendingCaptureRef.current.midis.push(fittedMidi);
+        pendingCaptureRef.current.midis.push(midi);
         pendingCaptureRef.current.velocities.push(velocity);
         if (captureTimerRef.current !== null) {
           window.clearTimeout(captureTimerRef.current);
@@ -560,10 +561,8 @@ export default function App() {
 
   const handleKeyUp = useCallback(
     (midi: number) => {
-      const inst = getTargetInstrument(songRef.current.targetInstrumentId);
-      const fittedMidi = fitMidiToInstrument(midi, inst, true).midi;
       const now = performance.now();
-      audioEngine.noteOff(fittedMidi);
+      audioEngine.noteOff(midi);
       setPressedKeys((prev) => {
         const next = new Map(prev);
         next.delete(midi);
@@ -571,14 +570,13 @@ export default function App() {
       });
 
       // Record release timestamp if chord buffer hasn't flushed yet
-      if (pendingCaptureRef.current.midis.includes(fittedMidi)) {
+      if (pendingCaptureRef.current.midis.includes(midi)) {
         pendingCaptureRef.current.releasedAt = now;
       }
 
       // Hold-duration auto update: stretch/update the beat duration based on how long the key was held!
-      const heldInfo = activeHeldBeatsRef.current.get(fittedMidi);
+      const heldInfo = activeHeldBeatsRef.current.get(midi);
       if (heldInfo) {
-        // Remove all midis pointing to this same beatId
         for (const [k, v] of activeHeldBeatsRef.current.entries()) {
           if (v.beatId === heldInfo.beatId) {
             activeHeldBeatsRef.current.delete(k);
@@ -721,15 +719,16 @@ export default function App() {
               const beatMs = entry.durationSteps * sixteenthMs;
               const activeMap = new Map<number, number>();
               entry.beat.notes.forEach((n, nIdx) => {
+                const playMidi = n.originalMidi || n.midi;
                 if (tr.id === activeId && mode === 'play') {
-                  activeMap.set(n.midi, n.velocity);
+                  activeMap.set(playMidi, n.velocity);
                 }
                 const durSec = Math.max(
                   0.18,
                   (beatMs / 1000) * (n.techniques.letRing ? 1.65 : 0.94)
                 );
                 audioEngine.playScheduledNote(
-                  n.midi,
+                  playMidi,
                   durSec,
                   n.techniques.deadNote ? 42 : n.velocity,
                   preset,
@@ -894,23 +893,29 @@ export default function App() {
       .catch(() => {});
   }, [handleKeyDown, handleKeyUp]);
 
-  const handleSelectTrack = useCallback((trackId: string) => {
-    setSong((prev) => {
-      const found = (prev.tracks ?? []).find((t) => t.id === trackId);
-      if (!found) return prev;
-      void audioEngine.preloadPreset(found.soundPresetId);
-      const inst = getTargetInstrument(found.targetInstrumentId);
-      setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
-      return normalizeProject({ ...prev, activeTrackId: found.id });
-    });
-  }, []);
+  const handleSelectTrack = useCallback(
+    (trackId: string) => {
+      setSong((prev) => {
+        const found = (prev.tracks ?? []).find((t) => t.id === trackId);
+        if (!found) return prev;
+        void audioEngine.preloadPreset(found.soundPresetId);
+        const preset = resolveSoundPreset(found.soundPresetId, prev.customSamplers ?? []);
+        setBaseOctave(preset.defaultOctave);
+        return normalizeProject({ ...prev, activeTrackId: found.id });
+      });
+    },
+    [resolveSoundPreset]
+  );
 
   const handleAddTrack = useCallback(
     (presetId: string, name: string, targetInstId?: TargetInstrumentId) => {
       void audioEngine.preloadPreset(presetId);
+      const preset = resolveSoundPreset(presetId, songRef.current.customSamplers ?? []);
+      setBaseOctave(preset.defaultOctave);
       commitSongMutation((prev) => {
         const list = prev.tracks ?? [];
-        const chosenTarget = targetInstId ?? prev.targetInstrumentId;
+        const chosenTarget =
+          targetInstId ?? preset.defaultTabInstrumentId ?? prev.targetInstrumentId;
         const newTrack: SongTrack = {
           id: createId('tr'),
           name,
@@ -921,8 +926,6 @@ export default function App() {
           volume: 0.9,
           color: TRACK_COLORS[list.length % TRACK_COLORS.length],
         };
-        const inst = getTargetInstrument(chosenTarget);
-        setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
         return {
           ...prev,
           tracks: [...list, newTrack],
@@ -930,7 +933,7 @@ export default function App() {
         };
       });
     },
-    [commitSongMutation]
+    [commitSongMutation, resolveSoundPreset]
   );
 
   const handleSelectTargetInstrument = useCallback(
@@ -992,7 +995,8 @@ export default function App() {
   );
 
   const handleAuditionPreset = useCallback((preset: SoundPreset) => {
-    [60, 64, 67, 72].forEach((m, idx) => {
+    const root = (preset.defaultOctave + 1) * 12;
+    [root, root + 4, root + 7, root + 12].forEach((m, idx) => {
       audioEngine.playScheduledNote(m, 0.85, 88, preset, idx * 0.085);
     });
   }, []);
@@ -1047,6 +1051,9 @@ export default function App() {
         }}
         targetInstrument={targetInstrument}
         onSelectTargetInstrument={handleSelectTargetInstrument}
+        baseOctave={baseOctave}
+        onChangeOctave={setBaseOctave}
+        onInsertRest={handleInsertRest}
         tempo={song.tempo}
         onChangeTempo={(bpm) => setSong((prev) => ({ ...prev, tempo: bpm }))}
         metronomeEnabled={metronomeEnabled}
@@ -1086,13 +1093,9 @@ export default function App() {
         isOverdubbing={isOverdubbing}
         overdubCountIn={overdubCountIn}
         playingPosition={playingPosition}
-        baseOctave={baseOctave}
-        onChangeOctave={setBaseOctave}
-        selectedDuration={selectedDuration}
-        onChangeDuration={setSelectedDuration}
-        onInsertRest={handleInsertRest}
         onUndo={handleUndo}
         canUndo={undoStack.length > 0}
+        onClearTrack={handleClear}
         onAuditionBeat={handleAuditionBeat}
         onUpdateNote={(mIdx, bIdx, noteId, updater) => {
           updateActiveTrack((tr) => ({
@@ -1146,10 +1149,26 @@ export default function App() {
           onSelectSound={(id) => {
             void audioEngine.preloadPreset(id);
             const targetId = soundTargetTrackId ?? activeTrack?.id;
+            const chosenPreset = resolveSoundPreset(id, customSamplers);
+            // Automatically switch keyboard to the authentic octave for this instrument!
+            if (targetId === activeTrack?.id) {
+              setBaseOctave(chosenPreset.defaultOctave);
+            }
             setSong((prev) => {
-              const nextTracks = (prev.tracks ?? []).map((tr) =>
-                tr.id === targetId ? { ...tr, soundPresetId: id } : tr
-              );
+              const nextTracks = (prev.tracks ?? []).map((tr) => {
+                if (tr.id !== targetId) return tr;
+                const nextTabId = chosenPreset.defaultTabInstrumentId ?? tr.targetInstrumentId;
+                const nextTabInst = getTargetInstrument(nextTabId);
+                return {
+                  ...tr,
+                  soundPresetId: id,
+                  targetInstrumentId: nextTabId,
+                  measures:
+                    nextTabId !== tr.targetInstrumentId
+                      ? remapMeasuresToInstrument(tr.measures, nextTabInst, true)
+                      : tr.measures,
+                };
+              });
               return normalizeProject({ ...prev, tracks: nextTracks });
             });
           }}
@@ -1325,10 +1344,12 @@ export default function App() {
                 tracks: nextTracks,
               };
             });
+            setBaseOctave(3);
           }}
           onUseExistingSampler={(samplerId) => {
             const customId = `custom:${samplerId}`;
             updateActiveTrack((tr) => ({ ...tr, soundPresetId: customId }), false);
+            setBaseOctave(3);
           }}
           onDeleteSampler={(samplerId) => {
             const customId = `custom:${samplerId}`;
@@ -1373,8 +1394,11 @@ export default function App() {
             const normalized = normalizeProject(loaded);
             setSong(normalized);
             setUndoStack([]);
-            const inst = getTargetInstrument(normalized.targetInstrumentId);
-            setBaseOctave(inst.family === 'ukulele' ? 4 : inst.family === 'bass' ? 2 : 3);
+            const loadedPreset = resolveSoundPreset(
+              normalized.soundPresetId,
+              normalized.customSamplers ?? []
+            );
+            setBaseOctave(loadedPreset.defaultOctave);
             setProjectsOpen(false);
           }}
           onCreateNewSong={() => {
@@ -1382,6 +1406,11 @@ export default function App() {
             const fresh = createEmptySong(song.targetInstrumentId);
             setSong(fresh);
             setUndoStack([]);
+            const freshPreset = resolveSoundPreset(
+              fresh.soundPresetId,
+              fresh.customSamplers ?? []
+            );
+            setBaseOctave(freshPreset.defaultOctave);
             setProjectsOpen(false);
           }}
           onDeleteSavedSong={(id) => {

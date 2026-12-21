@@ -45,6 +45,10 @@ export interface SoundPreset {
   useSplendidPiano?: boolean;
   /** Route nylon guitar sample through authentic mahogany soprano ukulele body EQ */
   ukuleleBodyEq?: boolean;
+  /** Authentic default keyboard base octave for this instrument (e.g. 2 for Bass, 3 for Guitar/Piano, 4 for Ukulele/Violin/Flute) */
+  defaultOctave: number;
+  /** Optional matching tablature instrument automatically selected when picking this instrument family */
+  defaultTabInstrumentId?: TargetInstrumentId;
   gmProgram: number; // General MIDI program (0-127)
   description: string;
   brightness: number; // 0-1

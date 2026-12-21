@@ -21,6 +21,7 @@ interface KeySpec {
   offset: number;
   midi: number;
   isBlack: boolean;
+  keyNumberLabel: string;
   frName: string;
   letter: string;
   fullName: string;
@@ -99,6 +100,7 @@ export function TabletPianoKeyboard({
         offset,
         midi,
         isBlack,
+        keyNumberLabel: isBlack ? `${whiteIndex + 1}#` : `${whiteIndex + 1}`,
         frName: colorInfo.frName,
         letter,
         fullName,
@@ -163,10 +165,10 @@ export function TabletPianoKeyboard({
   return (
     <section
       aria-label="Clavier tactile 25 touches pleine largeur avec couleurs Do-Ré-Mi et durée d'appui"
-      className="flex-1 min-h-[58%] w-full px-0 pb-0 pt-1 flex flex-col select-none relative z-20"
+      className="flex-1 min-h-0 w-full px-0 pb-[env(safe-area-inset-bottom)] pt-0.5 flex flex-col select-none relative z-20"
     >
       {/* 100% Full-Width Edge-to-Edge Piano Bed */}
-      <div className="relative flex-1 w-full bg-slate-200 pt-[2px] border-t-2 border-slate-300 touch-none overflow-hidden">
+      <div className="relative flex-1 min-h-0 w-full bg-slate-200 pt-[2px] border-t-2 border-slate-300 touch-none overflow-hidden">
         {/* Subtle Sensitivity Zone Lines when height sensitivity is active */}
         {velocitySensitivity === 'height' && (
           <div className="pointer-events-none absolute inset-x-0 top-0 bottom-0 z-[5]">
@@ -194,7 +196,7 @@ export function TabletPianoKeyboard({
                 onPointerDown={(e) => handlePointerDown(e, k)}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                aria-label={`Touche ${k.frName} (${k.fullName}), corde ${k.mappedStringLabel}, case ${k.mappedFret}`}
+                aria-label={`Touche ${k.keyNumberLabel} ${k.frName} (${k.fullName})`}
                 style={
                   isPressed
                     ? {
@@ -205,71 +207,72 @@ export function TabletPianoKeyboard({
                       }
                     : undefined
                 }
-                className={`tablet-key-white relative h-full rounded-b-xl rounded-t-[4px] flex flex-col items-center justify-end pb-2.5 touch-none cursor-pointer focus:outline-none overflow-hidden ${
+                className={`tablet-key-white relative h-full rounded-b-xl rounded-t-[4px] flex flex-col items-center justify-end pb-3 sm:pb-3.5 touch-none cursor-pointer focus:outline-none overflow-hidden ${
                   isPressed ? 'is-pressed-color' : ''
                 }`}
               >
                 {/* DOUX / NORMAL / FORT hints on outer keys */}
                 {isOuterEdge && velocitySensitivity === 'height' && (
-                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-16 flex flex-col justify-between py-3 text-center z-[6]">
-                    <div className="text-[9px] font-bold text-slate-400">DOUX</div>
-                    <div className="text-[9px] font-bold text-slate-400">MOYEN</div>
-                    <div className="text-[9px] font-bold text-slate-500">FORT</div>
+                  <div className="pointer-events-none absolute inset-x-0 top-0 bottom-14 flex flex-col justify-between py-2 text-center z-[6]">
+                    <div className="text-[8px] sm:text-[9px] font-bold text-slate-400">DOUX</div>
+                    <div className="text-[8px] sm:text-[9px] font-bold text-slate-400">MOYEN</div>
+                    <div className="text-[8px] sm:text-[9px] font-bold text-slate-500">FORT</div>
                   </div>
                 )}
 
-                {/* Floating Live Hold-Duration + Note Badge directly on the pressed key */}
+                {/* Cheerful Simple Hold-Duration Bubble on Pressed Key */}
                 {showFloatingBadge && lastActiveBadge && (
                   <div
-                    className="pointer-events-none absolute top-[18%] left-1/2 -translate-x-1/2 z-30 px-2.5 py-1.5 rounded-xl bg-white/95 border-2 shadow-lg whitespace-nowrap text-center min-w-[82px]"
+                    className="pointer-events-none absolute top-[12%] left-1/2 -translate-x-1/2 z-30 px-2.5 py-1.5 rounded-2xl bg-white/95 border-2 shadow-lg whitespace-nowrap text-center min-w-[68px]"
                     style={{ borderColor: lastActiveBadge.colorHex }}
                   >
                     <div
-                      className="text-xs font-extrabold leading-tight"
+                      className="text-sm font-extrabold leading-tight"
                       style={{ color: lastActiveBadge.colorHex }}
                     >
-                      {lastActiveBadge.frName} · {lastActiveBadge.stringLabel}·{lastActiveBadge.fret}
+                      {lastActiveBadge.frName}
                     </div>
                     {holdDurationAuto && holdInfo && (
-                      <>
-                        <div className="text-[10px] font-bold text-slate-600 mt-0.5">
-                          {holdInfo.label}
-                        </div>
-                        <div className="mt-1 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                          <div
-                            className="h-full rounded-full transition-all duration-75"
-                            style={{
-                              width: `${holdInfo.pct}%`,
-                              backgroundColor: lastActiveBadge.colorHex,
-                            }}
-                          />
-                        </div>
-                      </>
+                      <div className="mt-1 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-75"
+                          style={{
+                            width: `${holdInfo.pct}%`,
+                            backgroundColor: lastActiveBadge.colorHex,
+                          }}
+                        />
+                      </div>
                     )}
                   </div>
                 )}
 
-                {/* String & Fret Mapping Indicator */}
-                <span
-                  className={`font-mono-tab text-[10px] sm:text-[11px] font-bold leading-none mb-1 px-1 py-0.5 rounded pointer-events-none ${
-                    isPressed ? 'bg-white/90 text-slate-900' : 'text-slate-500'
-                  }`}
-                >
-                  {k.mappedStringLabel}·{k.mappedFret}
-                </span>
+                {/* Ultra-Visible White Key Tip Labels: Key Number (1..15) + Big Note Name */}
+                <div className="relative z-10 flex flex-col items-center justify-end gap-0.5 pointer-events-none px-0.5">
+                  <span
+                    className={`font-mono-tab text-[11px] sm:text-xs font-extrabold leading-none ${
+                      isPressed ? 'text-slate-900' : 'text-slate-500'
+                    }`}
+                  >
+                    {k.keyNumberLabel}
+                  </span>
 
-                {/* French Note Name (Do, Ré, Mi, Fa, Sol, La, Si) */}
-                <span
-                  className="text-xs sm:text-sm md:text-base font-extrabold leading-none pointer-events-none mb-1.5"
-                  style={{ color: colorMode === 'notes' ? k.colorDarkText : '#1E293B' }}
-                >
-                  {k.frName}
-                </span>
+                  <span
+                    className="text-xs sm:text-sm md:text-base font-extrabold leading-none flex items-baseline gap-[1px]"
+                    style={{ color: colorMode === 'notes' ? k.colorDarkText : '#0F172A' }}
+                  >
+                    <span>{k.frName}</span>
+                    {k.frName === 'Do' && (
+                      <span className="text-[9px] sm:text-[10px] font-bold opacity-70">
+                        {Math.floor(k.midi / 12) - 1}
+                      </span>
+                    )}
+                  </span>
+                </div>
 
-                {/* Vivid Musical Color Stripe at the bottom of every key (Do=Red, Ré=Orange, Mi=Yellow...) */}
+                {/* Vivid Musical Color Stripe at the very tip of every white key */}
                 {colorMode === 'notes' && (
                   <div
-                    className="absolute inset-x-0 bottom-0 h-2 pointer-events-none"
+                    className="absolute inset-x-0 bottom-0 h-2.5 pointer-events-none"
                     style={{ backgroundColor: k.colorHex }}
                   />
                 )}
@@ -278,7 +281,7 @@ export function TabletPianoKeyboard({
           })}
         </div>
 
-        {/* 10 Sculpted Black Keys with matching accent tips */}
+        {/* 10 Sculpted Black Keys — Ultra-Simple Note Name on Key Tip */}
         <div className="pointer-events-none absolute inset-x-0 top-[2px] bottom-0">
           {blackKeys.map((k) => {
             const pressedVel = pressedKeys.get(k.midi);
@@ -297,7 +300,7 @@ export function TabletPianoKeyboard({
                 onPointerDown={(e) => handlePointerDown(e, k)}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                aria-label={`Touche ${k.frName}, corde ${k.mappedStringLabel}, case ${k.mappedFret}`}
+                aria-label={`Touche ${k.frName}`}
                 style={{
                   left: `calc(${leftPercent}% - 2.35%)`,
                   width: '4.7%',
@@ -310,29 +313,37 @@ export function TabletPianoKeyboard({
                       }
                     : {}),
                 }}
-                className={`tablet-key-black pointer-events-auto absolute top-0 h-[55%] rounded-b-lg rounded-t-[2px] z-20 flex flex-col items-center justify-end pb-2.5 touch-none cursor-pointer focus:outline-none overflow-hidden ${
+                className={`tablet-key-black pointer-events-auto absolute top-0 h-[52%] rounded-b-lg rounded-t-[2px] z-20 flex flex-col items-center justify-end pb-2.5 touch-none cursor-pointer focus:outline-none overflow-hidden ${
                   isPressed ? 'is-pressed' : ''
                 }`}
               >
                 {showFloatingBadge && lastActiveBadge && (
                   <div
-                    className="pointer-events-none absolute -bottom-12 left-1/2 -translate-x-1/2 z-30 px-2 py-1 rounded-lg bg-white border-2 shadow-lg whitespace-nowrap text-center"
+                    className="pointer-events-none absolute -bottom-11 left-1/2 -translate-x-1/2 z-30 px-2 py-1 rounded-xl bg-white border-2 shadow-lg whitespace-nowrap text-center min-w-[54px]"
                     style={{ borderColor: lastActiveBadge.colorHex }}
                   >
                     <div
-                      className="text-[10px] font-extrabold"
+                      className="text-xs font-extrabold leading-tight"
                       style={{ color: lastActiveBadge.colorHex }}
                     >
-                      {lastActiveBadge.frName} · {lastActiveBadge.stringLabel}·{lastActiveBadge.fret}
+                      {lastActiveBadge.frName}
                     </div>
                     {holdDurationAuto && holdInfo && (
-                      <div className="text-[9px] font-bold text-slate-600">{holdInfo.label}</div>
+                      <div className="mt-0.5 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${holdInfo.pct}%`,
+                            backgroundColor: lastActiveBadge.colorHex,
+                          }}
+                        />
+                      </div>
                     )}
                   </div>
                 )}
 
-                <span className="font-mono-tab text-[9px] sm:text-[10px] font-bold leading-none text-slate-300 pointer-events-none">
-                  {k.mappedStringLabel}·{k.mappedFret}
+                <span className="text-[10px] sm:text-[11px] font-bold leading-none text-slate-100 pointer-events-none">
+                  {k.frName}
                 </span>
 
                 {colorMode === 'notes' && (
