@@ -1811,6 +1811,22 @@ export default function App() {
               return remaining;
             });
           }}
+          onImportSongs={(imported) => {
+            const normalizedList = imported.map(normalizeProject);
+            setSavedSongs((prev) => {
+              const byId = new Map<string, SongProject>();
+              for (const s of prev) byId.set(s.id, s);
+              for (const s of normalizedList) byId.set(s.id, s);
+              const merged = Array.from(byId.values()).slice(0, 60);
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+              } catch {
+                // Ignore
+              }
+              return merged;
+            });
+            return normalizedList.length;
+          }}
           onClose={() => setProjectsOpen(false)}
         />
       )}

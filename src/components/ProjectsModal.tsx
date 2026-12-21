@@ -1,16 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  Download,
   FileMusic,
   Pencil,
   Plus,
   Save,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { SongProject } from '../types/music';
 import { DEMO_SONGS, getSoundPreset, getTargetInstrument } from '../data/instruments';
+import {
+  createDownloadBlob,
+  isCapacitorNative,
+  saveOrShareFile,
+} from '../engine/gp5Exporter';
 
 interface ProjectsModalProps {
   currentSong: SongProject;
@@ -19,6 +26,7 @@ interface ProjectsModalProps {
   onLoadSong: (song: SongProject) => void;
   onCreateNewSong: (initialTitle?: string) => void;
   onDeleteSavedSong: (id: string) => void;
+  onImportSongs: (songs: SongProject[]) => number;
   onClose: () => void;
 }
 
@@ -58,6 +66,7 @@ export function ProjectsModal({
   onLoadSong,
   onCreateNewSong,
   onDeleteSavedSong,
+  onImportSongs,
   onClose,
 }: ProjectsModalProps) {
   const [titleDraft, setTitleDraft] = useState(currentSong.title || '');
@@ -65,6 +74,20 @@ export function ProjectsModal({
   const [editingSongId, setEditingSongId] = useState<string | null>(null);
   const [editingSongTitle, setEditingSongTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isNativeApk = useMemo(() => isCapacitorNative(), []);
+  const backupJson = useMemo(() => JSON.stringify(savedSongs, null, 2), [savedSongs]);
+  const backupFileName = 'microtab-sauvegarde.json';
+  const backupBlobUrl = useMemo(() => {
+    const blob = createDownloadBlob(backupJson, 'application/json;charset=utf-8');
+    return URL.createObjectURL(blob);
+  }, [backupJson]);
+
+  useEffect(() => {
+    return () => URL.revokeObjectURL(backupBlobUrl);
+  }, [backupBlobUrl]);
 
   useEffect(() => {
     setTitleDraft(currentSong.title || '');
@@ -84,6 +107,38 @@ export function ProjectsModal({
       onRenameSong(songId, clean);
     }
     setEditingSongId(null);
+  };
+
+  const handleNativeBackup = async () => {
+    const res = await saveOrShareFile(
+      backupJson,
+      backupFileName,
+      'application/json;charset=utf-8',
+      true
+    );
+    if (res.ok || !res.cancelled) {
+      setBackupNotice(res.message);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as SongProject | SongProject[];
+      const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' ? [parsed] : [];
+      const valid = list.filter((item) => item && typeof item.id === 'string' && Array.isArray(item.measures));
+      if (valid.length === 0) {
+        setBackupNotice('Ce fichier ne contient pas de morceaux MicroTab valides.');
+        return;
+      }
+      const added = onImportSongs(valid);
+      setBackupNotice(`${added} morceau${added > 1 ? 'x' : ''} importé${added > 1 ? 's' : ''} avec succès !`);
+    } catch {
+      setBackupNotice('Impossible de lire ce fichier de sauvegarde.');
+    }
   };
 
   const sortedSongs = [...savedSongs].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -349,6 +404,60 @@ export function ProjectsModal({
                 </div>
               );
             })}
+          </div>
+
+          {/* Backup & Restore Bar (Never lose your songs!) */}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-700">
+                Copie de secours de tous tes morceaux
+              </div>
+              <div className="flex items-center gap-2">
+                {isNativeApk ? (
+                  <button
+                    type="button"
+                    onClick={handleNativeBackup}
+                    className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Sauvegarder tout</span>
+                  </button>
+                ) : (
+                  <a
+                    href={backupBlobUrl}
+                    download={backupFileName}
+                    onClick={() =>
+                      setBackupNotice(`Sauvegarde lancée : ${backupFileName}`)
+                    }
+                    className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer no-underline"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Sauvegarder tout</span>
+                  </a>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-8 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Importer</span>
+                </button>
+              </div>
+            </div>
+            {backupNotice && (
+              <div className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                {backupNotice}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

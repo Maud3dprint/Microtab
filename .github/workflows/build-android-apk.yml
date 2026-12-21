@@ -30,7 +30,7 @@ jobs:
 
       - name: Préparer le projet Android (Capacitor) en mode paysage
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6
           npx cap add android
           npx cap sync android
           node -e '
@@ -41,7 +41,7 @@ jobs:
               xml = xml.replace("<activity", "<activity\n            android:screenOrientation=\"sensorLandscape\"");
             }
             if (!xml.includes("android.permission.RECORD_AUDIO")) {
-              xml = xml.replace("<application", "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n    <application");
+              xml = xml.replace("<application", "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"29\" />\n    <application");
             }
             fs.writeFileSync(p, xml, "utf8");
           '

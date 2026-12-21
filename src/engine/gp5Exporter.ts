@@ -568,21 +568,217 @@ export function exportSongToAsciiTab(song: SongProject): string {
   return lines.join('\n');
 }
 
+interface CapacitorRuntime {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    Filesystem?: {
+      writeFile: (opts: {
+        path: string;
+        data: string;
+        directory?: string;
+        encoding?: string;
+        recursive?: boolean;
+      }) => Promise<{ uri: string }>;
+    };
+    Share?: {
+      share: (opts: {
+        title?: string;
+        text?: string;
+        url?: string;
+        files?: string[];
+        dialogTitle?: string;
+      }) => Promise<unknown>;
+    };
+  };
+}
+
+function getCapacitorRuntime(): CapacitorRuntime | null {
+  const win = window as Window & { Capacitor?: CapacitorRuntime };
+  return win.Capacitor ?? null;
+}
+
+export function isCapacitorNative(): boolean {
+  try {
+    return Boolean(getCapacitorRuntime()?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+export function createDownloadBlob(data: Uint8Array | string, mimeType: string): Blob {
+  const blobPart: BlobPart =
+    typeof data === 'string'
+      ? data
+      : new Uint8Array(
+          data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
+        );
+  return new Blob([blobPart], { type: mimeType });
+}
+
+export function canUseNativeOrWebShare(fileName: string, mimeType: string): boolean {
+  const cap = getCapacitorRuntime();
+  if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem && cap.Plugins?.Share) {
+    return true;
+  }
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      if (typeof navigator.canShare === 'function') {
+        const testFile = new File(['x'], fileName, { type: mimeType });
+        return navigator.canShare({ files: [testFile] });
+      }
+      return true;
+    }
+  } catch {
+    // Ignore unsupported file share check
+  }
+  return false;
+}
+
+export type FileSaveOutcome =
+  | { ok: true; method: 'capacitor' | 'web_share' | 'browser'; message: string }
+  | { ok: false; cancelled?: boolean; message: string };
+
+/**
+ * Saves or shares a generated file reliably across Android APK (Capacitor),
+ * iOS/Android mobile browsers (Web Share API), and Desktop browsers (Blob download).
+ */
+export async function saveOrShareFile(
+  data: Uint8Array | string,
+  fileName: string,
+  mimeType: string,
+  preferShare = false
+): Promise<FileSaveOutcome> {
+  const blob = createDownloadBlob(data, mimeType);
+  const cap = getCapacitorRuntime();
+
+  // 1. Native Android/iOS APK via Capacitor Filesystem + Share
+  if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem) {
+    try {
+      const bytes =
+        typeof data === 'string' ? new TextEncoder().encode(data) : data;
+      const base64Data = bytesToBase64(bytes);
+
+      // Write to app cache for instant native Share/Save sheet
+      const cacheRes = await cap.Plugins.Filesystem.writeFile({
+        path: fileName,
+        data: base64Data,
+        directory: 'CACHE',
+        recursive: true,
+      });
+
+      // Also attempt saving directly in Documents/MicroTab for easy file manager access
+      let savedInDocuments = false;
+      try {
+        await cap.Plugins.Filesystem.writeFile({
+          path: `MicroTab/${fileName}`,
+          data: base64Data,
+          directory: 'DOCUMENTS',
+          recursive: true,
+        });
+        savedInDocuments = true;
+      } catch {
+        // Scoped storage may restrict Documents on some Android versions; Share still works!
+      }
+
+      if (cap.Plugins.Share) {
+        await cap.Plugins.Share.share({
+          title: fileName,
+          files: [cacheRes.uri],
+          dialogTitle: `Enregistrer ou partager ${fileName}`,
+        });
+        return {
+          ok: true,
+          method: 'capacitor',
+          message: savedInDocuments
+            ? `Enregistré dans Documents/MicroTab/${fileName} et prêt à partager.`
+            : `Fichier prêt : choisis où enregistrer ${fileName}.`,
+        };
+      }
+
+      if (savedInDocuments) {
+        return {
+          ok: true,
+          method: 'capacitor',
+          message: `Fichier enregistré dans Documents/MicroTab/${fileName}.`,
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('cancel')) {
+        return { ok: false, cancelled: true, message: 'Partage annulé.' };
+      }
+    }
+  }
+
+  // 2. Web Share API with file attachment (works great on Android Chrome, iOS Safari, Samsung Internet)
+  const shouldTryWebShare = preferShare || isCapacitorNative();
+  if (
+    shouldTryWebShare &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function'
+  ) {
+    try {
+      const file = new File([blob], fileName, { type: mimeType });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: fileName,
+          files: [file],
+        });
+        return {
+          ok: true,
+          method: 'web_share',
+          message: `Fichier partagé / enregistré : ${fileName}`,
+        };
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { ok: false, cancelled: true, message: 'Partage annulé.' };
+      }
+    }
+  }
+
+  // If still inside native Android WebView without Filesystem plugin (older APK), explain clearly
+  if (isCapacitorNative() && !cap?.Plugins?.Filesystem) {
+    return {
+      ok: false,
+      message:
+        'Cette version de l’APK Android bloque les téléchargements directs. Mets à jour l’APK (ou utilise la version web) — tes morceaux restent en mémoire !',
+    };
+  }
+
+  // 3. Standard browser download (long revoke timeout so mobile download managers finish cleanly)
+  triggerDownload(data, fileName, mimeType);
+  return {
+    ok: true,
+    method: 'browser',
+    message: `Téléchargement lancé : ${fileName}`,
+  };
+}
+
 /**
  * Triggers a clean browser file download for binary or text files.
  */
 export function triggerDownload(data: Uint8Array | string, fileName: string, mimeType: string): void {
-  const blobPart: BlobPart =
-    typeof data === 'string'
-      ? data
-      : new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-  const blob = new Blob([blobPart], { type: mimeType });
+  const blob = createDownloadBlob(data, mimeType);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;
+  link.rel = 'noopener';
+  link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  // Keep Blob URL alive 60s so mobile browsers / DownloadManager have ample time to read it
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
