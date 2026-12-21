@@ -29,6 +29,7 @@ import {
   getMeasuresTotalSixteenths,
   insertBeatAtSixteenthStep,
   quantizeDurationFromMs,
+  quantizeRestFromMs,
   remapMeasuresToInstrument,
   updateBeatDurationInMeasures,
 } from './engine/tabMapper';
@@ -244,11 +245,16 @@ export default function App() {
   const overdubActiveStartMsRef = useRef<number | null>(null);
   const selectedDurationRef = useRef(selectedDuration);
   selectedDurationRef.current = selectedDuration;
-  const lastAnchorFretRef = useRef(2);
   const metronomeEnabledRef = useRef(metronomeEnabled);
   metronomeEnabledRef.current = metronomeEnabled;
 
-  // Multi-finger chord capture buffer & hold-duration tracker
+  // Multi-finger chord capture buffer, hold-duration tracker & real melody rhythm tracker
+  const lastCapturedBeatRef = useRef<{
+    beatId: string;
+    startedAt: number;
+    releasedAt: number | null;
+    duration: NoteDurationValue;
+  } | null>(null);
   const pendingCaptureRef = useRef<{
     midis: number[];
     velocities: number[];
@@ -325,11 +331,17 @@ export default function App() {
     audioEngine.setDrumVolume(drums.volume);
   }, [drums.volume]);
 
-  // Warm up active studio SoundFont immediately on first gesture
+  // Warm up active studio SoundFont + core Piano & Guitar HD samples on first gesture
   useEffect(() => {
     const warmUp = () => {
       const current = songRef.current;
       void audioEngine.preloadPreset(current.soundPresetId);
+      // Pre-warm core favorites gently in the background so switching is instant
+      window.setTimeout(() => {
+        void audioEngine.preloadPreset('grand_piano');
+        void audioEngine.preloadPreset('steel_guitar');
+        void audioEngine.preloadPreset('nylon_guitar');
+      }, 900);
       if (current.drums?.enabled) {
         void audioEngine.preloadDrumKit(current.drums.kitId);
       }
@@ -440,37 +452,26 @@ export default function App() {
       velocities.reduce((sum, v) => sum + v, 0) / Math.max(1, velocities.length)
     );
 
-    const notes = buildTabNotesFromMidi(
-      midis,
-      avgVelocity,
-      inst,
-      lastAnchorFretRef.current,
-      true
-    );
+    const notes = buildTabNotesFromMidi(midis, avgVelocity, inst, 0, true);
 
     if (notes.length === 0) return;
 
-    const fretted = notes.filter((n) => n.fret > 0);
-    if (fretted.length > 0) {
-      lastAnchorFretRef.current = Math.round(
-        fretted.reduce((s, n) => s + n.fret, 0) / fretted.length
-      );
-    }
-
     const chord = detectChordName(midis);
     const beatId = createId('b');
+    const nowTime = startedAt ?? performance.now();
+    const quarterMs = 60000 / currentSong.tempo;
 
-    // Determine initial duration (if user already released a quick tap, use exact hold ms!)
+    // Determine initial duration (default to a natural 1/4 beat for melodies, or exact hold length!)
     let initialDuration: NoteDurationValue = selectedDurationRef.current;
     if (holdDurationAutoRef.current && startedAt !== null) {
       if (releasedAt !== null) {
-        initialDuration = quantizeDurationFromMs(
-          Math.max(60, releasedAt - startedAt),
-          currentSong.tempo
-        );
+        const heldMs = Math.max(90, releasedAt - startedAt);
+        // A normal short finger tap starts as a clean 1/8 or 1/4 — never frantic 1/16!
+        const quantized = quantizeDurationFromMs(heldMs, currentSong.tempo);
+        initialDuration = quantized === 2 ? 1 : quantized;
       } else {
-        // Still holding -> start at 1/8 and update dynamically on key release!
-        initialDuration = 1;
+        // Still holding -> start at 1/4 and refine dynamically on release or next note!
+        initialDuration = 0;
         for (const m of midis) {
           activeHeldBeatsRef.current.set(m, {
             beatId,
@@ -482,6 +483,7 @@ export default function App() {
     }
 
     if (overdubStep !== null) {
+      lastCapturedBeatRef.current = null;
       updateActiveTrack((tr) => ({
         ...tr,
         measures: insertBeatAtSixteenthStep(
@@ -496,6 +498,39 @@ export default function App() {
       return;
     }
 
+    // Preserve authentic piano melody rhythm!
+    // Look at the real time elapsed since the previous played note in this phrase.
+    const prevBeat = lastCapturedBeatRef.current;
+    let prevBeatUpdatedDur: NoteDurationValue | null = null;
+    let insertedRestDur: NoteDurationValue | null = null;
+
+    if (holdDurationAutoRef.current && prevBeat) {
+      const onsetMs = Math.max(60, nowTime - prevBeat.startedAt);
+      // Only link rhythm if user is continuing a phrase within ~2.6 seconds
+      if (onsetMs < 2600) {
+        const gapMs =
+          prevBeat.releasedAt !== null ? Math.max(0, nowTime - prevBeat.releasedAt) : 0;
+
+        if (gapMs >= quarterMs * 0.92) {
+          // User paused intentionally between phrases -> keep previous note & add a clean rest!
+          insertedRestDur = quantizeRestFromMs(gapMs, currentSong.tempo);
+        } else {
+          // User played continuously -> adjust previous note to match their real note-to-note rhythm!
+          const stepDur = quantizeDurationFromMs(onsetMs, currentSong.tempo);
+          if (stepDur !== prevBeat.duration) {
+            prevBeatUpdatedDur = stepDur;
+          }
+        }
+      }
+    }
+
+    lastCapturedBeatRef.current = {
+      beatId,
+      startedAt: nowTime,
+      releasedAt,
+      duration: initialDuration,
+    };
+
     const newBeat: TabBeat = {
       id: beatId,
       duration: initialDuration,
@@ -505,9 +540,37 @@ export default function App() {
     };
 
     updateActiveTrack((tr) => {
-      const lastMeasureIdx = Math.max(0, tr.measures.length - 1);
+      let nextMeasures = tr.measures;
+
+      if (prevBeat && prevBeatUpdatedDur !== null) {
+        nextMeasures = updateBeatDurationInMeasures(
+          nextMeasures,
+          prevBeat.beatId,
+          prevBeatUpdatedDur,
+          currentSong.timeSignature
+        );
+      }
+
+      if (insertedRestDur !== null) {
+        const restBeat: TabBeat = {
+          id: createId('rest'),
+          duration: insertedRestDur,
+          isRest: true,
+          notes: [],
+        };
+        const restRes = appendBeatToMeasures(
+          nextMeasures,
+          restBeat,
+          currentSong.timeSignature,
+          Math.max(0, nextMeasures.length - 1),
+          null
+        );
+        nextMeasures = restRes.measures;
+      }
+
+      const lastMeasureIdx = Math.max(0, nextMeasures.length - 1);
       const res = appendBeatToMeasures(
-        tr.measures,
+        nextMeasures,
         newBeat,
         currentSong.timeSignature,
         lastMeasureIdx,
@@ -550,9 +613,10 @@ export default function App() {
         if (captureTimerRef.current !== null) {
           window.clearTimeout(captureTimerRef.current);
         }
+        // Tight 26ms chord window so quick sequential melody notes stay cleanly separated!
         captureTimerRef.current = window.setTimeout(
           flushCapturedNotes,
-          canWriteOverdub ? 48 : 65
+          canWriteOverdub ? 28 : 26
         );
       }
     },
@@ -583,10 +647,18 @@ export default function App() {
           }
         }
 
+        if (lastCapturedBeatRef.current?.beatId === heldInfo.beatId) {
+          lastCapturedBeatRef.current.releasedAt = now;
+        }
+
         if (holdDurationAutoRef.current && heldInfo.overdubStep === null) {
-          const heldMs = Math.max(60, now - heldInfo.startedAt);
-          const finalDur = quantizeDurationFromMs(heldMs, songRef.current.tempo);
-          if (finalDur !== 1) {
+          const heldMs = Math.max(90, now - heldInfo.startedAt);
+          const rawDur = quantizeDurationFromMs(heldMs, songRef.current.tempo);
+          const finalDur: NoteDurationValue = rawDur === 2 ? 1 : rawDur;
+          if (lastCapturedBeatRef.current?.beatId === heldInfo.beatId) {
+            lastCapturedBeatRef.current.duration = finalDur;
+          }
+          if (finalDur !== 0) {
             updateActiveTrack(
               (tr) => ({
                 ...tr,
@@ -723,9 +795,18 @@ export default function App() {
                 if (tr.id === activeId && mode === 'play') {
                   activeMap.set(playMidi, n.velocity);
                 }
+                const isPluckedOrPiano =
+                  preset.engine === 'piano' ||
+                  preset.engine === 'epiano' ||
+                  preset.engine === 'nylon_guitar' ||
+                  preset.engine === 'steel_guitar' ||
+                  preset.engine === 'electric_clean' ||
+                  preset.engine === 'ukulele' ||
+                  preset.engine === 'harp';
                 const durSec = Math.max(
-                  0.18,
-                  (beatMs / 1000) * (n.techniques.letRing ? 1.65 : 0.94)
+                  0.24,
+                  (beatMs / 1000) *
+                    (n.techniques.letRing ? 1.65 : isPluckedOrPiano ? 1.15 : 0.95)
                 );
                 audioEngine.playScheduledNote(
                   playMidi,
@@ -895,6 +976,7 @@ export default function App() {
 
   const handleSelectTrack = useCallback(
     (trackId: string) => {
+      lastCapturedBeatRef.current = null;
       setSong((prev) => {
         const found = (prev.tracks ?? []).find((t) => t.id === trackId);
         if (!found) return prev;
@@ -909,6 +991,7 @@ export default function App() {
 
   const handleAddTrack = useCallback(
     (presetId: string, name: string, targetInstId?: TargetInstrumentId) => {
+      lastCapturedBeatRef.current = null;
       void audioEngine.preloadPreset(presetId);
       const preset = resolveSoundPreset(presetId, songRef.current.customSamplers ?? []);
       setBaseOctave(preset.defaultOctave);
@@ -953,6 +1036,7 @@ export default function App() {
   );
 
   const handleClear = useCallback(() => {
+    lastCapturedBeatRef.current = null;
     stopPlayback();
     updateActiveTrack((tr) => ({
       ...tr,
@@ -961,6 +1045,7 @@ export default function App() {
   }, [stopPlayback, updateActiveTrack]);
 
   const handleInsertRest = useCallback(() => {
+    lastCapturedBeatRef.current = null;
     const restBeat: TabBeat = {
       id: createId('b'),
       duration: selectedDuration,
@@ -988,7 +1073,13 @@ export default function App() {
         (getDurationSixteenths(beat.duration, beat.dotted) * (60000 / song.tempo)) / 4000
       );
       beat.notes.forEach((n, idx) => {
-        audioEngine.playScheduledNote(n.midi, durSec, n.velocity, soundPreset, idx * 0.015);
+        audioEngine.playScheduledNote(
+          n.originalMidi || n.midi,
+          durSec,
+          n.velocity,
+          soundPreset,
+          idx * 0.015
+        );
       });
     },
     [soundPreset, song.tempo]
@@ -1136,6 +1227,13 @@ export default function App() {
         holdDurationAuto={holdDurationAuto}
         tempo={song.tempo}
         targetInstrument={targetInstrument}
+        tabGuideMode={
+          soundPreset.category === 'guitars'
+            ? 'guitar'
+            : soundPreset.engine === 'ukulele'
+              ? 'ukulele'
+              : 'none'
+        }
         autoOctaveFold={true}
         onKeyDown={handleKeyDown}
         onKeyUp={handleKeyUp}

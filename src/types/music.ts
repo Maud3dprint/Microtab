@@ -230,6 +230,7 @@ export type ChordModeType =
 
 export interface ActiveNoteVisual {
   midi: number;
+  originalMidi?: number;
   string: number;
   fret: number;
   folded: boolean;

@@ -12,6 +12,7 @@ interface TabletPianoKeyboardProps {
   holdDurationAuto: boolean;
   tempo: number;
   targetInstrument: TargetInstrument;
+  tabGuideMode: 'none' | 'guitar' | 'ukulele';
   autoOctaveFold: boolean;
   onKeyDown: (midi: number, velocity: number) => void;
   onKeyUp: (midi: number) => void;
@@ -55,6 +56,7 @@ export function TabletPianoKeyboard({
   holdDurationAuto,
   tempo,
   targetInstrument,
+  tabGuideMode,
   autoOctaveFold,
   onKeyDown,
   onKeyUp,
@@ -91,7 +93,7 @@ export function TabletPianoKeyboard({
       const letter = fullName.replace(/\d+$/, '');
       const colorInfo = getNoteColorInfo(midi);
 
-      const mapped = mapMidiNotesToFrets([midi], targetInstrument, 2, autoOctaveFold)[0];
+      const mapped = mapMidiNotesToFrets([midi], targetInstrument, 0, autoOctaveFold)[0];
       const mappedStringNum = mapped?.string ?? 1;
       const mappedStringLabel = targetInstrument.stringLabels[mappedStringNum - 1] ?? '?';
       const mappedFret = mapped?.fret ?? 0;
@@ -231,6 +233,11 @@ export function TabletPianoKeyboard({
                       style={{ color: lastActiveBadge.colorHex }}
                     >
                       {lastActiveBadge.frName}
+                      {tabGuideMode !== 'none' && (
+                        <span className="ml-1 font-mono-tab text-[11px] text-slate-600">
+                          {lastActiveBadge.stringLabel}·{lastActiveBadge.fret}
+                        </span>
+                      )}
                     </div>
                     {holdDurationAuto && holdInfo && (
                       <div className="mt-1 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
@@ -246,10 +253,22 @@ export function TabletPianoKeyboard({
                   </div>
                 )}
 
-                {/* Ultra-Visible White Key Tip Labels: Key Number (1..15) + Big Note Name */}
+                {/* Ultra-Visible White Key Tip Labels: Optional Guitar/Ukulele Corde·Case + Permanent Piano Number & Note */}
                 <div className="relative z-10 flex flex-col items-center justify-end gap-0.5 pointer-events-none px-0.5">
+                  {tabGuideMode !== 'none' && (
+                    <span
+                      className={`font-mono-tab text-[9px] sm:text-[10px] font-extrabold leading-none px-1 py-[2px] rounded border mb-0.5 whitespace-nowrap ${
+                        tabGuideMode === 'guitar'
+                          ? 'bg-amber-50/95 text-amber-800 border-amber-200/90'
+                          : 'bg-teal-50/95 text-teal-800 border-teal-200/90'
+                      }`}
+                    >
+                      {k.mappedStringLabel}·{k.mappedFret}
+                    </span>
+                  )}
+
                   <span
-                    className={`font-mono-tab text-[11px] sm:text-xs font-extrabold leading-none ${
+                    className={`font-mono-tab text-[10px] sm:text-xs font-extrabold leading-none ${
                       isPressed ? 'text-slate-900' : 'text-slate-500'
                     }`}
                   >
@@ -340,6 +359,16 @@ export function TabletPianoKeyboard({
                       </div>
                     )}
                   </div>
+                )}
+
+                {tabGuideMode !== 'none' && (
+                  <span
+                    className={`font-mono-tab text-[8px] sm:text-[9px] font-extrabold leading-none mb-0.5 pointer-events-none ${
+                      tabGuideMode === 'guitar' ? 'text-amber-300' : 'text-teal-300'
+                    }`}
+                  >
+                    {k.mappedStringLabel}·{k.mappedFret}
+                  </span>
                 )}
 
                 <span className="text-[10px] sm:text-[11px] font-bold leading-none text-slate-100 pointer-events-none">

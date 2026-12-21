@@ -58,7 +58,8 @@ export interface FretCandidate {
 }
 
 /**
- * Returns all playable (string, fret) positions for a MIDI pitch on a target instrument.
+ * Returns all playable (string, fret) positions for a MIDI pitch on a target instrument,
+ * sorted deterministically by lowest fret first (open strings first), then highest-pitched string.
  */
 export function getAlternatePositions(midi: number, instrument: TargetInstrument): FretCandidate[] {
   const positions: FretCandidate[] = [];
@@ -69,18 +70,19 @@ export function getAlternatePositions(midi: number, instrument: TargetInstrument
       positions.push({ string: i + 1, fret });
     }
   }
-  return positions.sort((a, b) => a.fret - b.fret);
+  return positions.sort((a, b) => a.fret - b.fret || a.string - b.string);
 }
 
 /**
- * Polyphonic optimal fingering solver:
- * Maps 1..N simultaneous piano MIDI notes to unique strings on Guitar, Ukulele, or Bass,
- * minimizing hand stretch, preferring open strings & ergonomic positions close to `anchorFret`.
+ * 100% Fixed & Deterministic 1-to-1 Fret Mapper:
+ * Every single piano key ALWAYS maps to the EXACT SAME string & fret number
+ * (lowest fret / open string first), regardless of what notes were played before!
+ * For multi-note chords, picks unique strings deterministically with minimal stretch.
  */
 export function mapMidiNotesToFrets(
   rawMidis: number[],
   instrument: TargetInstrument,
-  anchorFret = 2,
+  _anchorFret = 0,
   autoOctaveFold = true
 ): ActiveNoteVisual[] {
   if (rawMidis.length === 0) return [];
@@ -103,7 +105,22 @@ export function mapMidiNotesToFrets(
 
   if (prepared.length === 0) return [];
 
-  // Limit simultaneous voices to stringCount (keep lowest bass + highest melody notes)
+  // Single note: 100% strict fixed 1-to-1 canonical position (NEVER changes!)
+  if (prepared.length === 1) {
+    const item = prepared[0];
+    const fixed = item.candidates[0];
+    return [
+      {
+        midi: item.midi,
+        originalMidi: item.originalMidi,
+        string: fixed.string,
+        fret: fixed.fret,
+        folded: item.folded,
+      },
+    ];
+  }
+
+  // Limit simultaneous chord voices to stringCount (keep lowest bass + highest melody notes)
   const limited =
     prepared.length <= instrument.stringCount
       ? prepared
@@ -134,24 +151,24 @@ export function mapMidiNotesToFrets(
     if (span > 4) score += (span - 4) * 38;
     else score += span * 4;
 
+    // Strictly deterministic open/low-fret preference (zero moving anchor!)
     for (const item of current) {
-      // Slightly reward open strings and comfortable lower neck positions
       if (item.fret === 0) {
-        score -= 3.5;
+        score -= 4.0;
       } else {
-        score += Math.abs(item.fret - anchorFret) * 2.2;
-        score += item.fret * 0.45;
+        score += item.fret * 2.2;
       }
       if (item.fret > 12) {
-        score += (item.fret - 12) * 2.5;
+        score += (item.fret - 12) * 3.0;
       }
+      // Subtle deterministic tie-breaker by string number
+      score += item.string * 0.01;
     }
 
     // Prefer natural string ordering (lower pitches on thicker/higher-numbered strings)
     for (let i = 0; i < current.length; i++) {
       for (let j = i + 1; j < current.length; j++) {
         if (current[i].midi < current[j].midi && current[i].string < current[j].string) {
-          // Slight penalty for string crossing (less strict for High-G ukulele re-entrant string 4)
           score += instrument.id === 'ukulele_std' ? 1.5 : 5;
         }
       }
@@ -199,6 +216,7 @@ export function mapMidiNotesToFrets(
         taken.add(cand.string);
         greedy.push({
           midi: item.midi,
+          originalMidi: item.originalMidi,
           string: cand.string,
           fret: cand.fret,
           folded: item.folded,
@@ -210,6 +228,7 @@ export function mapMidiNotesToFrets(
 
   return solved.map((a) => ({
     midi: a.midi,
+    originalMidi: a.originalMidi,
     string: a.string,
     fret: a.fret,
     folded: a.folded,
@@ -223,20 +242,18 @@ export function buildTabNotesFromMidi(
   midis: number[],
   velocity: number,
   instrument: TargetInstrument,
-  anchorFret = 2,
+  _anchorFret = 0,
   autoOctaveFold = true
 ): TabNote[] {
-  const mapped = mapMidiNotesToFrets(midis, instrument, anchorFret, autoOctaveFold);
-  // Match original MIDI as closely as possible
-  const sortedRaw = Array.from(new Set(midis)).sort((a, b) => a - b);
+  const mapped = mapMidiNotesToFrets(midis, instrument, 0, autoOctaveFold);
   return mapped
     .sort((a, b) => a.string - b.string)
-    .map((m, idx) => ({
+    .map((m) => ({
       id: createId('n'),
       string: m.string,
       fret: m.fret,
       midi: m.midi,
-      originalMidi: sortedRaw[idx] ?? m.midi,
+      originalMidi: m.originalMidi ?? m.midi,
       velocity,
       techniques: {},
     }));
@@ -367,7 +384,6 @@ export function remapMeasuresToInstrument(
   targetInstrument: TargetInstrument,
   autoOctaveFold = true
 ): TabMeasure[] {
-  let anchorFret = 2;
   return measures.map((measure) => ({
     ...measure,
     beats: measure.beats.map((beat) => {
@@ -376,14 +392,9 @@ export function remapMeasuresToInstrument(
       const avgVel = Math.round(
         beat.notes.reduce((sum, n) => sum + n.velocity, 0) / beat.notes.length
       );
-      const newNotes = buildTabNotesFromMidi(midis, avgVel, targetInstrument, anchorFret, autoOctaveFold);
-      // Preserve first note's techniques if single note
+      const newNotes = buildTabNotesFromMidi(midis, avgVel, targetInstrument, 0, autoOctaveFold);
       if (beat.notes.length === 1 && newNotes.length === 1) {
         newNotes[0].techniques = { ...beat.notes[0].techniques };
-      }
-      const fretted = newNotes.filter((n) => n.fret > 0);
-      if (fretted.length > 0) {
-        anchorFret = Math.round(fretted.reduce((s, n) => s + n.fret, 0) / fretted.length);
       }
       return {
         ...beat,
@@ -394,16 +405,30 @@ export function remapMeasuresToInstrument(
 }
 
 /**
- * Computes best GP5 duration value from a raw elapsed duration in milliseconds at given BPM.
+ * Computes natural musical GP5 duration value from a raw elapsed duration in milliseconds at given BPM.
+ * Tuned so normal melodic piano taps produce comfortable 1/8 and 1/4 notes instead of frantic 1/16 runs.
  */
 export function quantizeDurationFromMs(elapsedMs: number, bpm: number): NoteDurationValue {
   const quarterMs = 60000 / bpm;
   const ratio = elapsedMs / quarterMs;
-  if (ratio >= 3.0) return -2; // Whole
-  if (ratio >= 1.5) return -1; // Half
-  if (ratio >= 0.72) return 0; // Quarter
-  if (ratio >= 0.36) return 1; // Eighth
-  return 2; // Sixteenth
+  if (ratio >= 2.65) return -2; // Whole (1/1)
+  if (ratio >= 1.38) return -1; // Half (1/2)
+  if (ratio >= 0.56) return 0; // Quarter (1/4)
+  if (ratio >= 0.24) return 1; // Eighth (1/8)
+  return 2; // Sixteenth (1/16)
+}
+
+/**
+ * Computes a musical rest duration for a genuine silent pause between two played melody notes,
+ * or null if the gap is just a normal finger lift.
+ */
+export function quantizeRestFromMs(gapMs: number, bpm: number): NoteDurationValue | null {
+  const quarterMs = 60000 / bpm;
+  const ratio = gapMs / quarterMs;
+  if (ratio < 0.9 || ratio > 4.8) return null;
+  if (ratio >= 2.8) return -1; // Half rest
+  if (ratio >= 1.45) return 0; // Quarter rest
+  return 1; // Eighth rest
 }
 
 /**
