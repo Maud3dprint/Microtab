@@ -227,7 +227,7 @@ export default function App() {
     const initial = loadSavedProjects()[0];
     return getSoundPreset(initial.soundPresetId).defaultOctave;
   });
-  const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(1);
+  const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(0);
   const [pressedKeys, setPressedKeys] = useState<Map<number, number>>(new Map());
   const [masterVolume, setMasterVolume] = useState(0.86);
   const [reverbMix, setReverbMix] = useState(0.22);
@@ -1175,6 +1175,13 @@ export default function App() {
         activeTrackColor={activeTrack?.color ?? TRACK_COLORS[0]}
         colorMode={colorMode}
         holdDurationAuto={holdDurationAuto}
+        onToggleHoldDurationAuto={() => {
+          lastCapturedBeatRef.current = null;
+          setHoldDurationAuto((v) => !v);
+        }}
+        selectedDuration={selectedDuration}
+        onChangeDuration={setSelectedDuration}
+        onInsertRest={handleInsertRest}
         onSelectTrack={handleSelectTrack}
         onQuickAddTrack={() => setTracksOpen(true)}
         onOpenMic={() => {

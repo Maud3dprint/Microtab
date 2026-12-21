@@ -28,6 +28,10 @@ interface LiveTabCanvasProps {
   activeTrackColor: string;
   colorMode: ColorDisplayMode;
   holdDurationAuto: boolean;
+  onToggleHoldDurationAuto: () => void;
+  selectedDuration: NoteDurationValue;
+  onChangeDuration: (dur: NoteDurationValue) => void;
+  onInsertRest: () => void;
   onSelectTrack: (trackId: string) => void;
   onQuickAddTrack: () => void;
   onOpenMic: () => void;
@@ -90,6 +94,10 @@ export function LiveTabCanvas({
   activeTrackColor,
   colorMode,
   holdDurationAuto,
+  onToggleHoldDurationAuto,
+  selectedDuration,
+  onChangeDuration,
+  onInsertRest,
   onSelectTrack,
   onQuickAddTrack,
   onOpenMic,
@@ -250,8 +258,115 @@ export function LiveTabCanvas({
             )}
           </div>
 
-          {/* Ultra-Simple Right Controls: Undo & Clear */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Ultra-Simple Mode Switch (En direct vs Pas à pas pour recopier) + Undo & Clear */}
+          <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+            {/* Simple 2-Mode Pill: En direct (rhythm live) vs Pas à pas (easy copy mode!) */}
+            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!holdDurationAuto) onToggleHoldDurationAuto();
+                }}
+                className={`h-6 px-2 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  holdDurationAuto
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                title="Joue en direct : l'appli suit ton rythme et tes pauses"
+              >
+                En direct
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (holdDurationAuto) onToggleHoldDurationAuto();
+                }}
+                className={`h-6 px-2 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  !holdDurationAuto
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                title="Mode facile pour recopier une musique sans stress : choisis 1 temps, 2 temps..."
+              >
+                Pas à pas
+              </button>
+            </div>
+
+            {/* Step-by-Step Copy Controls: Simple Beat Counts (½t, 1t, 2t, 4t) + Pause + 4-Beat Dots */}
+            {!holdDurationAuto && (() => {
+              const lastMeasure = measures[measures.length - 1];
+              const usedSixteenths = lastMeasure
+                ? lastMeasure.beats.reduce(
+                    (sum, b) => sum + getDurationSixteenths(b.duration, b.dotted),
+                    0
+                  )
+                : 0;
+              const filledBeats = usedSixteenths / 4; // out of 4 beats
+              const beatChoices: { value: NoteDurationValue; label: string; title: string }[] = [
+                { value: 1, label: '½t', title: 'Note rapide (½ temps)' },
+                { value: 0, label: '1t', title: 'Note normale (1 temps)' },
+                { value: -1, label: '2t', title: 'Note longue (2 temps)' },
+                { value: -2, label: '4t', title: 'Note très longue (4 temps)' },
+              ];
+
+              return (
+                <>
+                  <div className="flex items-center bg-sky-50 border border-sky-200 rounded-xl p-0.5">
+                    {beatChoices.map((bc) => (
+                      <button
+                        key={bc.value}
+                        type="button"
+                        onClick={() => onChangeDuration(bc.value)}
+                        title={bc.title}
+                        className={`h-6 px-2 rounded-lg font-mono-tab text-[11px] font-extrabold transition-colors cursor-pointer ${
+                          selectedDuration === bc.value
+                            ? 'bg-sky-600 text-white shadow-xs'
+                            : 'text-sky-800 hover:bg-sky-100'
+                        }`}
+                      >
+                        {bc.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onInsertRest}
+                    title="Ajouter une pause de la durée choisie"
+                    className="h-7 px-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-[11px] font-extrabold text-amber-800 cursor-pointer whitespace-nowrap"
+                  >
+                    + Pause
+                  </button>
+
+                  {/* Visual 4-Beat Measure Counter (M1: ● ● ○ ○) */}
+                  <div
+                    className="hidden md:flex items-center gap-1 h-7 px-2 rounded-xl bg-slate-50 border border-slate-200"
+                    title={`Mesure ${measures.length} : ${filledBeats} sur 4 temps`}
+                  >
+                    <span className="font-mono-tab text-[10px] font-extrabold text-slate-500">
+                      M{measures.length}
+                    </span>
+                    {[1, 2, 3, 4].map((dotIdx) => {
+                      const isFull = filledBeats >= dotIdx - 0.01;
+                      const isHalf = !isFull && filledBeats >= dotIdx - 0.55;
+                      return (
+                        <span
+                          key={dotIdx}
+                          className={`w-2.5 h-2.5 rounded-full border transition-colors ${
+                            isFull
+                              ? 'bg-sky-500 border-sky-600'
+                              : isHalf
+                                ? 'bg-sky-200 border-sky-400'
+                                : 'bg-white border-slate-300'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
+
             <button
               type="button"
               onClick={onUndo}
