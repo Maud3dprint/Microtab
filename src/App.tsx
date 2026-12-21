@@ -937,11 +937,13 @@ export default function App() {
 
             if (!entry.beat.isRest && entry.beat.notes.length > 0) {
               const preset = resolveSoundPreset(tr.soundPresetId, currentSamplers);
+              const trInst = getTargetInstrument(tr.targetInstrumentId);
               const beatMs = entry.durationSteps * sixteenthMs;
               const activeMap = new Map<number, number>();
               const activeFretSet = new Set<string>();
               entry.beat.notes.forEach((n, nIdx) => {
-                const playMidi = n.originalMidi || n.midi;
+                const openPitch = trInst.tuning[n.string - 1];
+                const playMidi = openPitch !== undefined ? openPitch + n.fret : n.midi;
                 if (tr.id === activeId && mode === 'play') {
                   activeMap.set(playMidi, n.velocity);
                   activeFretSet.add(`${n.string}-${n.fret}`);
@@ -1304,8 +1306,10 @@ export default function App() {
         (getDurationSixteenths(beat.duration, beat.dotted) * (60000 / song.tempo)) / 4000
       );
       beat.notes.forEach((n, idx) => {
+        const openPitch = targetInstrument.tuning[n.string - 1];
+        const playMidi = openPitch !== undefined ? openPitch + n.fret : n.midi;
         audioEngine.playScheduledNote(
-          n.originalMidi || n.midi,
+          playMidi,
           durSec,
           n.velocity,
           soundPreset,
@@ -1313,7 +1317,7 @@ export default function App() {
         );
       });
     },
-    [soundPreset, song.tempo]
+    [soundPreset, song.tempo, targetInstrument]
   );
 
   const handleAuditionPreset = useCallback((preset: SoundPreset) => {
