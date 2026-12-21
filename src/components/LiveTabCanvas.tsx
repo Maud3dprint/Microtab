@@ -318,22 +318,8 @@ export function LiveTabCanvas({
 
           {/* Ultra-Simple Mode Switch (En direct vs Pas à pas pour recopier) + Undo & Clear */}
           <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-            {/* Simple 2-Mode Pill: En direct (rhythm live) vs Pas à pas (easy copy mode!) */}
+            {/* Simple 2-Mode Switch: Pas à pas (default easy copy mode) vs Direct (live rhythm) */}
             <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!holdDurationAuto) onToggleHoldDurationAuto();
-                }}
-                className={`h-6 px-2 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
-                  holdDurationAuto
-                    ? 'bg-white text-emerald-700 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-                title="Joue en direct : l'appli suit ton rythme et tes pauses"
-              >
-                En direct
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -344,9 +330,23 @@ export function LiveTabCanvas({
                     ? 'bg-sky-600 text-white shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
-                title="Mode facile pour recopier une musique sans stress : choisis 1 temps, 2 temps..."
+                title="Mode par défaut pour écrire et recopier facilement sans stress : choisis 1t, 2t, ½t..."
               >
                 Pas à pas
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!holdDurationAuto) onToggleHoldDurationAuto();
+                }}
+                className={`h-6 px-2 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                  holdDurationAuto
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+                title="Joue en direct : l'appli suit automatiquement ton rythme et tes pauses"
+              >
+                Direct
               </button>
             </div>
 

@@ -123,6 +123,8 @@ export interface TabBeat {
   notes: TabNote[];
   chordLabel?: string;
   originalChordLabel?: string;
+  /** Exact per-instrument fret/string snapshots so switching Guitar <-> Ukulele <-> Guitar restores the exact original tablature */
+  savedNotesByInstrument?: Partial<Record<TargetInstrumentId, TabNote[]>>;
 }
 
 export interface TabMeasure {

@@ -226,7 +226,7 @@ export default function App() {
   } | null>(null);
   const [metronomeEnabled, setMetronomeEnabled] = useState(false);
   const [velocitySensitivity, setVelocitySensitivity] = useState<'height' | 'fixed'>('fixed');
-  const [holdDurationAuto, setHoldDurationAuto] = useState(true);
+  const [holdDurationAuto, setHoldDurationAuto] = useState(false);
   const [colorMode, setColorMode] = useState<ColorDisplayMode>('notes');
   const [baseOctave, setBaseOctave] = useState(() => {
     const initial = loadSavedProjects()[0];
@@ -796,7 +796,7 @@ export default function App() {
             targetInstrumentId: nextTabId,
             measures:
               tr.targetInstrumentId !== nextTabId
-                ? remapMeasuresToInstrument(tr.measures, nextInst, true)
+                ? remapMeasuresToInstrument(tr.measures, nextInst, true, tr.targetInstrumentId)
                 : tr.measures,
           }),
           false
@@ -817,7 +817,7 @@ export default function App() {
             targetInstrumentId: nextTabId,
             measures:
               tr.targetInstrumentId !== nextTabId
-                ? remapMeasuresToInstrument(tr.measures, nextInst, true)
+                ? remapMeasuresToInstrument(tr.measures, nextInst, true, tr.targetInstrumentId)
                 : tr.measures,
           }),
           false
@@ -1184,7 +1184,7 @@ export default function App() {
       updateActiveTrack((tr) => ({
         ...tr,
         targetInstrumentId: newId,
-        measures: remapMeasuresToInstrument(tr.measures, nextInst, true),
+        measures: remapMeasuresToInstrument(tr.measures, nextInst, true, tr.targetInstrumentId),
       }));
     },
     [updateActiveTrack]
@@ -1445,14 +1445,34 @@ export default function App() {
                 ? m
                 : {
                     ...m,
-                    beats: m.beats.map((b, bi) =>
-                      bi !== bIdx
-                        ? b
-                        : {
-                            ...b,
-                            notes: b.notes.map((n) => (n.id === noteId ? updater(n) : n)),
-                          }
-                    ),
+                    beats: m.beats.map((b, bi) => {
+                      if (bi !== bIdx) return b;
+                      let pitchChanged = false;
+                      const nextNotes = b.notes.map((n) => {
+                        if (n.id !== noteId) return n;
+                        const updated = updater(n);
+                        if (updated.midi !== n.midi) pitchChanged = true;
+                        return updated;
+                      });
+                      // If the musical pitch itself was corrected, clear cached other-instrument layouts
+                      // so the fix propagates cleanly; if only string/fret changed for the same pitch, keep them!
+                      const nextSaved = pitchChanged
+                        ? undefined
+                        : b.savedNotesByInstrument
+                          ? {
+                              ...b.savedNotesByInstrument,
+                              [tr.targetInstrumentId]: nextNotes.map((n) => ({
+                                ...n,
+                                techniques: { ...n.techniques },
+                              })),
+                            }
+                          : undefined;
+                      return {
+                        ...b,
+                        notes: nextNotes,
+                        savedNotesByInstrument: nextSaved,
+                      };
+                    }),
                   }
             ),
           }));
@@ -1522,7 +1542,7 @@ export default function App() {
                   targetInstrumentId: nextTabId,
                   measures:
                     nextTabId !== tr.targetInstrumentId
-                      ? remapMeasuresToInstrument(tr.measures, nextTabInst, true)
+                      ? remapMeasuresToInstrument(tr.measures, nextTabInst, true, tr.targetInstrumentId)
                       : tr.measures,
                 };
               });

@@ -5,6 +5,7 @@ import type {
   TabMeasure,
   TabNote,
   TargetInstrument,
+  TargetInstrumentId,
   TimeSignature,
 } from '../types/music';
 import { getDurationSixteenths } from '../data/instruments';
@@ -664,19 +665,33 @@ function transposeChordLabel(label: string, semitones: number): string {
   return `${NOTE_NAMES_SHARP[newIdx]}${suffix}`;
 }
 
+function cloneTabNotes(notes: TabNote[]): TabNote[] {
+  return notes.map((n) => ({
+    ...n,
+    techniques: { ...n.techniques },
+  }));
+}
+
 /**
  * Re-maps an entire song's tablature to a different target fretted instrument
  * (e.g., instantly converting a Guitar 6-string tab to Ukulele 4-string tab or vice versa)
- * keeping melodies and chords warm and playable on the first frets (0..5) with zero false notes!
+ * keeping melodies and chords in the exact right octave (frets 0..12, preferring 0..7) with zero false notes,
+ * AND saving/restoring exact per-instrument fingerings so switching back (e.g. Guitar -> Ukulele -> Guitar)
+ * returns 100% identically to the user's original tablature!
  */
 export function remapMeasuresToInstrument(
   measures: TabMeasure[],
   targetInstrument: TargetInstrument,
-  autoOctaveFold = true
+  autoOctaveFold = true,
+  sourceInstrumentId?: TargetInstrumentId
 ): TabMeasure[] {
-  // 1. Evaluate transposition strictly on single-note melody pitches so chords never push
-  //    melodies up to high frets. For chord-only songs, keep the exact same key (0 or -12 octave
-  //    drop when moving high Ukulele chords onto Guitar's warm open-chord zone)!
+  if (sourceInstrumentId && sourceInstrumentId === targetInstrument.id) {
+    return measures;
+  }
+
+  // 1. Evaluate exact-octave shift strictly on single-note melody pitches so chords never push
+  //    melodies up to high frets. For chord-only songs, keep exact key (0 or -12 octave drop
+  //    when moving high Ukulele chords onto Guitar's warm open-chord zone).
   const melodyMidis: number[] = [];
   const chordMidis: number[] = [];
   for (const measure of measures) {
@@ -706,6 +721,32 @@ export function remapMeasuresToInstrument(
     ...measure,
     beats: measure.beats.map((beat) => {
       if (beat.isRest || beat.notes.length === 0) return beat;
+
+      // Save the user's exact string/fret layout on the source instrument before switching
+      const nextSavedNotes: Partial<Record<TargetInstrumentId, TabNote[]>> = {
+        ...(beat.savedNotesByInstrument ?? {}),
+      };
+      if (sourceInstrumentId) {
+        nextSavedNotes[sourceInstrumentId] = cloneTabNotes(beat.notes);
+      }
+
+      // If we already have an exact saved tablature for the target instrument, restore it 100% identically!
+      const restoredNotes = nextSavedNotes[targetInstrument.id];
+      if (restoredNotes && restoredNotes.length > 0) {
+        const sourceChordLabel = beat.originalChordLabel ?? beat.chordLabel;
+        return {
+          ...beat,
+          notes: cloneTabNotes(restoredNotes),
+          chordLabel:
+            sourceChordLabel ??
+            (restoredNotes.length >= 2
+              ? detectChordName(restoredNotes.map((n) => n.midi))
+              : undefined),
+          originalChordLabel: sourceChordLabel,
+          savedNotesByInstrument: nextSavedNotes,
+        };
+      }
+
       const rawMidis = beat.notes.map((n) => n.originalMidi || n.midi);
       const shiftedMidis = rawMidis.map((m) => m + semitoneShift);
       const avgVel = Math.round(
@@ -719,8 +760,7 @@ export function remapMeasuresToInstrument(
         autoOctaveFold
       ).map((mappedNote) => ({
         ...mappedNote,
-        // Keep the song's true unshifted source pitch in originalMidi so round-trip conversion
-        // (e.g. Guitar -> Ukulele -> Guitar) returns cleanly to the exact original notes!
+        // Keep the song's true unshifted source pitch in originalMidi so conversion stays in the exact octave
         originalMidi: (mappedNote.originalMidi ?? mappedNote.midi) - semitoneShift,
       }));
       if (beat.notes.length === 1 && newNotes.length === 1) {
@@ -739,6 +779,7 @@ export function remapMeasuresToInstrument(
         notes: newNotes,
         chordLabel: nextChordLabel,
         originalChordLabel: sourceChordLabel,
+        savedNotesByInstrument: nextSavedNotes,
       };
     }),
   }));
