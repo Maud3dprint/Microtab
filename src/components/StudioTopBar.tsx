@@ -5,6 +5,8 @@ import {
   Download,
   Drum,
   FolderOpen,
+  Guitar,
+  Keyboard,
   Layers,
   Menu,
   Mic,
@@ -38,6 +40,8 @@ interface StudioTopBarProps {
   soundPreset: SoundPreset;
   isSoundLoading?: boolean;
   onOpenSounds: () => void;
+  playSurface: 'piano' | 'guitar' | 'ukulele';
+  onChangePlaySurface: (surface: 'piano' | 'guitar' | 'ukulele') => void;
   trackCount: number;
   audioClipCount: number;
   activeTrackName: string;
@@ -77,6 +81,8 @@ export function StudioTopBar({
   soundPreset,
   isSoundLoading,
   onOpenSounds,
+  playSurface,
+  onChangePlaySurface,
   trackCount,
   audioClipCount,
   onOpenTracks,
@@ -154,16 +160,60 @@ export function StudioTopBar({
         </button>
       </div>
 
-      {/* Center / Right: Big Color-Coded Sound, Drums, Mic, Tracks & Menu */}
+      {/* Center / Right: 3-Mode Instrument Surface Switcher + Sound, Drums, Mic, Tracks & Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto tab-scroll-light py-0.5">
-        {/* 3. INSTRUMENT PICKER (Warm Amber — Auto Octave!) */}
+        {/* 3-WAY INTERACTIVE PLAY SURFACE: Piano | Manche Guitare | Manche Ukulélé */}
+        <div
+          role="group"
+          aria-label="Mode de jeu : Piano, Guitare ou Ukulélé"
+          className="flex items-center bg-slate-100 border-2 border-slate-200 rounded-2xl p-0.5 shrink-0"
+        >
+          <button
+            type="button"
+            onClick={() => onChangePlaySurface('piano')}
+            className={`min-h-[34px] px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
+              playSurface === 'piano'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Keyboard className="w-3.5 h-3.5 shrink-0" />
+            <span>Piano</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangePlaySurface('guitar')}
+            className={`min-h-[34px] px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
+              playSurface === 'guitar'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-amber-800'
+            }`}
+          >
+            <Guitar className="w-3.5 h-3.5 shrink-0" />
+            <span>Guitare</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangePlaySurface('ukulele')}
+            className={`min-h-[34px] px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
+              playSurface === 'ukulele'
+                ? 'bg-teal-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-teal-800'
+            }`}
+          >
+            <Guitar className="w-3.5 h-3.5 shrink-0" />
+            <span>Ukulélé</span>
+          </button>
+        </div>
+
+        {/* 3. INSTRUMENT SOUND PICKER (Warm Amber — Auto Octave!) */}
         <button
           type="button"
           onClick={onOpenSounds}
           className="min-h-[42px] px-3 sm:px-3.5 rounded-2xl border-2 border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs sm:text-sm font-extrabold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Music2 className="w-4 h-4 text-amber-600 shrink-0" />
-          <span className="max-w-[140px] truncate">
+          <span className="max-w-[125px] truncate">
             {isSoundLoading ? 'Chargement…' : soundPreset.name}
           </span>
           <ChevronDown className="w-4 h-4 text-amber-600 shrink-0" />

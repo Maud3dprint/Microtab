@@ -36,6 +36,7 @@ import {
 import { StudioTopBar } from './components/StudioTopBar';
 import { LiveTabCanvas } from './components/LiveTabCanvas';
 import { TabletPianoKeyboard } from './components/TabletPianoKeyboard';
+import { InteractiveFretboard } from './components/InteractiveFretboard';
 import { SoundPickerModal } from './components/SoundPickerModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { ExportGP5Modal } from './components/ExportGP5Modal';
@@ -228,7 +229,9 @@ export default function App() {
     return getSoundPreset(initial.soundPresetId).defaultOctave;
   });
   const [selectedDuration, setSelectedDuration] = useState<NoteDurationValue>(0);
+  const [playSurface, setPlaySurface] = useState<'piano' | 'guitar' | 'ukulele'>('piano');
   const [pressedKeys, setPressedKeys] = useState<Map<number, number>>(new Map());
+  const [pressedFrets, setPressedFrets] = useState<Set<string>>(new Set());
   const [masterVolume, setMasterVolume] = useState(0.86);
   const [reverbMix, setReverbMix] = useState(0.22);
   const [isSoundLoading, setIsSoundLoading] = useState(false);
@@ -258,12 +261,14 @@ export default function App() {
   const pendingCaptureRef = useRef<{
     midis: number[];
     velocities: number[];
+    explicitFrets: { string: number; fret: number; midi: number }[];
     overdubStep: number | null;
     startedAt: number | null;
     releasedAt: number | null;
   }>({
     midis: [],
     velocities: [],
+    explicitFrets: [],
     overdubStep: null,
     startedAt: null,
     releasedAt: null,
@@ -430,14 +435,17 @@ export default function App() {
     setOverdubCountIn(null);
     setPlayingPosition(null);
     setPressedKeys(new Map());
+    setPressedFrets(new Set());
   }, []);
 
-  // Flush captured keys (with immediate initial beat creation + hold-duration tracking!)
+  // Flush captured keys or exact fretboard touches (with immediate initial beat creation + hold-duration tracking!)
   const flushCapturedNotes = useCallback(() => {
-    const { midis, velocities, overdubStep, startedAt, releasedAt } = pendingCaptureRef.current;
+    const { midis, velocities, explicitFrets, overdubStep, startedAt, releasedAt } =
+      pendingCaptureRef.current;
     pendingCaptureRef.current = {
       midis: [],
       velocities: [],
+      explicitFrets: [],
       overdubStep: null,
       startedAt: null,
       releasedAt: null,
@@ -452,7 +460,28 @@ export default function App() {
       velocities.reduce((sum, v) => sum + v, 0) / Math.max(1, velocities.length)
     );
 
-    const notes = buildTabNotesFromMidi(midis, avgVelocity, inst, 0, true);
+    // If user tapped directly on the Interactive Guitar / Ukulele Fretboard, preserve EXACT string & fret!
+    const notes =
+      explicitFrets.length > 0
+        ? Array.from(
+            explicitFrets
+              .reduce((acc, item) => {
+                acc.set(item.string, item);
+                return acc;
+              }, new Map<number, { string: number; fret: number; midi: number }>())
+              .values()
+          )
+            .sort((a, b) => a.string - b.string)
+            .map((item) => ({
+              id: createId('n'),
+              string: item.string,
+              fret: item.fret,
+              midi: item.midi,
+              originalMidi: item.midi,
+              velocity: avgVelocity,
+              techniques: {},
+            }))
+        : buildTabNotesFromMidi(midis, avgVelocity, inst, 0, true);
 
     if (notes.length === 0) return;
 
@@ -678,6 +707,122 @@ export default function App() {
     [updateActiveTrack]
   );
 
+  // Direct Interactive Guitar / Ukulele Fretboard handlers — exact string & fret!
+  const handleFretDown = useCallback(
+    (stringNum: number, fret: number, midi: number, velocity = 96) => {
+      const now = performance.now();
+      audioEngine.noteOn(midi, velocity);
+      const fretKey = `${stringNum}-${fret}`;
+      setPressedFrets((prev) => {
+        const next = new Set(prev);
+        next.add(fretKey);
+        return next;
+      });
+      setPressedKeys((prev) => {
+        const next = new Map(prev);
+        next.set(midi, velocity);
+        return next;
+      });
+
+      const canWriteOverdub =
+        isOverdubbingRef.current && overdubActiveStartMsRef.current !== null;
+
+      if (canWriteOverdub || isRecordingRef.current) {
+        if (pendingCaptureRef.current.startedAt === null) {
+          pendingCaptureRef.current.startedAt = now;
+          pendingCaptureRef.current.releasedAt = null;
+        }
+
+        if (canWriteOverdub && pendingCaptureRef.current.overdubStep === null) {
+          const sixteenthMs = (60000 / songRef.current.tempo) / 4;
+          const elapsed = Math.max(0, now - overdubActiveStartMsRef.current!);
+          const quantGrid = selectedDurationRef.current === 2 ? 1 : 2;
+          const rawStep = Math.round(elapsed / sixteenthMs / quantGrid) * quantGrid;
+          pendingCaptureRef.current.overdubStep = Math.max(0, rawStep);
+        }
+
+        pendingCaptureRef.current.midis.push(midi);
+        pendingCaptureRef.current.velocities.push(velocity);
+        pendingCaptureRef.current.explicitFrets.push({ string: stringNum, fret, midi });
+        if (captureTimerRef.current !== null) {
+          window.clearTimeout(captureTimerRef.current);
+        }
+        captureTimerRef.current = window.setTimeout(
+          flushCapturedNotes,
+          canWriteOverdub ? 34 : 32
+        );
+      }
+    },
+    [flushCapturedNotes]
+  );
+
+  const handleFretUp = useCallback(
+    (stringNum: number, fret: number, midi: number) => {
+      const fretKey = `${stringNum}-${fret}`;
+      setPressedFrets((prev) => {
+        const next = new Set(prev);
+        next.delete(fretKey);
+        return next;
+      });
+      handleKeyUp(midi);
+    },
+    [handleKeyUp]
+  );
+
+  const handleSelectPlaySurface = useCallback(
+    (surface: 'piano' | 'guitar' | 'ukulele') => {
+      lastCapturedBeatRef.current = null;
+      setPlaySurface(surface);
+
+      if (surface === 'guitar') {
+        const curSong = songRef.current;
+        const curInst = getTargetInstrument(curSong.targetInstrumentId);
+        const curPreset = resolveSoundPreset(curSong.soundPresetId, curSong.customSamplers ?? []);
+        const nextSoundId =
+          curPreset.category === 'guitars' ? curSong.soundPresetId : 'steel_guitar';
+        const nextTabId: TargetInstrumentId =
+          curInst.family === 'guitar' ? curSong.targetInstrumentId : 'guitar_std';
+        const nextInst = getTargetInstrument(nextTabId);
+        void audioEngine.preloadPreset(nextSoundId);
+        setBaseOctave(3);
+        updateActiveTrack(
+          (tr) => ({
+            ...tr,
+            soundPresetId: nextSoundId,
+            targetInstrumentId: nextTabId,
+            measures:
+              tr.targetInstrumentId !== nextTabId
+                ? remapMeasuresToInstrument(tr.measures, nextInst, true)
+                : tr.measures,
+          }),
+          false
+        );
+      } else if (surface === 'ukulele') {
+        const curSong = songRef.current;
+        const curInst = getTargetInstrument(curSong.targetInstrumentId);
+        const nextSoundId = 'ukulele_soprano';
+        const nextTabId: TargetInstrumentId =
+          curInst.family === 'ukulele' ? curSong.targetInstrumentId : 'ukulele_std';
+        const nextInst = getTargetInstrument(nextTabId);
+        void audioEngine.preloadPreset(nextSoundId);
+        setBaseOctave(4);
+        updateActiveTrack(
+          (tr) => ({
+            ...tr,
+            soundPresetId: nextSoundId,
+            targetInstrumentId: nextTabId,
+            measures:
+              tr.targetInstrumentId !== nextTabId
+                ? remapMeasuresToInstrument(tr.measures, nextInst, true)
+                : tr.measures,
+          }),
+          false
+        );
+      }
+    },
+    [resolveSoundPreset, updateActiveTrack]
+  );
+
   /**
    * Synchronized Multi-Track + Studio Drums + Microphone Audio Clips Transport!
    */
@@ -790,10 +935,12 @@ export default function App() {
               const preset = resolveSoundPreset(tr.soundPresetId, currentSamplers);
               const beatMs = entry.durationSteps * sixteenthMs;
               const activeMap = new Map<number, number>();
+              const activeFretSet = new Set<string>();
               entry.beat.notes.forEach((n, nIdx) => {
                 const playMidi = n.originalMidi || n.midi;
                 if (tr.id === activeId && mode === 'play') {
                   activeMap.set(playMidi, n.velocity);
+                  activeFretSet.add(`${n.string}-${n.fret}`);
                 }
                 const isPluckedOrPiano =
                   preset.engine === 'piano' ||
@@ -819,9 +966,11 @@ export default function App() {
               });
               if (tr.id === activeId && mode === 'play') {
                 setPressedKeys(activeMap);
+                setPressedFrets(activeFretSet);
               }
             } else if (tr.id === activeId && mode === 'play') {
               setPressedKeys(new Map());
+              setPressedFrets(new Set());
             }
           }
 
@@ -1129,6 +1278,8 @@ export default function App() {
           setSoundTargetTrackId(null);
           setSoundsOpen(true);
         }}
+        playSurface={playSurface}
+        onChangePlaySurface={handleSelectPlaySurface}
         trackCount={tracks.length}
         audioClipCount={audioClips.length}
         activeTrackName={activeTrack?.name ?? 'Piste 1'}
@@ -1225,26 +1376,43 @@ export default function App() {
         }}
       />
 
-      {/* 3. Full-Width 2-Octave Color-Coded Piano Keyboard with Live Hold-Duration Meter */}
-      <TabletPianoKeyboard
-        baseOctave={baseOctave}
-        pressedKeys={pressedKeys}
-        velocitySensitivity={velocitySensitivity}
-        colorMode={colorMode}
-        holdDurationAuto={holdDurationAuto}
-        tempo={song.tempo}
-        targetInstrument={targetInstrument}
-        tabGuideMode={
-          soundPreset.category === 'guitars'
-            ? 'guitar'
-            : soundPreset.engine === 'ukulele'
-              ? 'ukulele'
-              : 'none'
-        }
-        autoOctaveFold={true}
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
-      />
+      {/* 3. Full-Width Interactive Play Surface: Piano 25-Key Keyboard OR Guitar 6-String Neck OR Ukulele 4-String Neck */}
+      {playSurface === 'piano' ? (
+        <TabletPianoKeyboard
+          baseOctave={baseOctave}
+          pressedKeys={pressedKeys}
+          velocitySensitivity={velocitySensitivity}
+          colorMode={colorMode}
+          holdDurationAuto={holdDurationAuto}
+          tempo={song.tempo}
+          targetInstrument={targetInstrument}
+          tabGuideMode={
+            soundPreset.category === 'guitars'
+              ? 'guitar'
+              : soundPreset.engine === 'ukulele'
+                ? 'ukulele'
+                : 'none'
+          }
+          autoOctaveFold={true}
+          onKeyDown={handleKeyDown}
+          onKeyUp={handleKeyUp}
+        />
+      ) : (
+        <InteractiveFretboard
+          instrument={
+            playSurface === 'guitar' && targetInstrument.family !== 'guitar'
+              ? getTargetInstrument('guitar_std')
+              : playSurface === 'ukulele' && targetInstrument.family !== 'ukulele'
+                ? getTargetInstrument('ukulele_std')
+                : targetInstrument
+          }
+          mode={playSurface}
+          colorMode={colorMode}
+          pressedFrets={pressedFrets}
+          onFretDown={handleFretDown}
+          onFretUp={handleFretUp}
+        />
+      )}
 
       {/* Instrument Picker Modal */}
       {soundsOpen && (
