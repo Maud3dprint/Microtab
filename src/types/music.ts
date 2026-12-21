@@ -122,6 +122,7 @@ export interface TabBeat {
   isRest: boolean;
   notes: TabNote[];
   chordLabel?: string;
+  originalChordLabel?: string;
 }
 
 export interface TabMeasure {

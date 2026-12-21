@@ -74,6 +74,130 @@ export function getAlternatePositions(midi: number, instrument: TargetInstrument
 }
 
 /**
+ * Voices a multi-note chord cleanly inside the target instrument's warm first-fret zone (frets 0..5)
+ * covering ALL distinct chord pitch classes (never dropping a 3rd or 5th) with comfortable hand span.
+ */
+function voiceChordOnFirstFrets(
+  uniqueRaw: number[],
+  instrument: TargetInstrument
+): ActiveNoteVisual[] | null {
+  if (uniqueRaw.length < 2) return null;
+
+  // Preserve bass/root pitch class first, then remaining unique pitch classes
+  const distinctPcs: number[] = [];
+  for (const m of uniqueRaw) {
+    const pc = ((m % 12) + 12) % 12;
+    if (!distinctPcs.includes(pc)) distinctPcs.push(pc);
+  }
+  const requiredPcs = distinctPcs.slice(0, instrument.stringCount);
+  const rootPc = requiredPcs[0];
+  const targetVoiceCount = Math.min(uniqueRaw.length, instrument.stringCount);
+
+  // Fill voice slots: all distinct chord tones first, then double root/5th/3rd to match target voice count
+  const slotPcs = [...requiredPcs];
+  let dupIdx = 0;
+  while (slotPcs.length < targetVoiceCount) {
+    slotPcs.push(requiredPcs[dupIdx % requiredPcs.length]);
+    dupIdx++;
+  }
+
+  const solveWithMaxFret = (maxAllowedFret: number): ActiveNoteVisual[] | null => {
+    const slotCandidates = slotPcs.map((pc) => {
+      const cands: { string: number; fret: number; midi: number }[] = [];
+      for (let s = 0; s < instrument.stringCount; s++) {
+        const openMidi = instrument.tuning[s];
+        const fret = ((pc - (openMidi % 12)) + 12) % 12;
+        if (fret <= maxAllowedFret && fret <= instrument.fretCount) {
+          cands.push({ string: s + 1, fret, midi: openMidi + fret });
+        }
+      }
+      return cands.sort((a, b) => a.fret - b.fret || a.string - b.string);
+    });
+
+    if (slotCandidates.some((c) => c.length === 0)) return null;
+
+    let best: { string: number; fret: number; midi: number }[] | null = null;
+    let bestScore = Infinity;
+    const usedStrings = new Set<number>();
+    const current: { string: number; fret: number; midi: number }[] = [];
+
+    const evaluate = () => {
+      const fretted = current.filter((n) => n.fret > 0).map((n) => n.fret);
+      const minFret = fretted.length > 0 ? Math.min(...fretted) : 0;
+      const maxFret = fretted.length > 0 ? Math.max(...fretted) : 0;
+      const span = fretted.length > 1 ? maxFret - minFret : 0;
+
+      const strings = current.map((n) => n.string);
+      const minStr = Math.min(...strings);
+      const maxStr = Math.max(...strings);
+      const stringGaps = maxStr - minStr + 1 - current.length;
+
+      let score = 0;
+      if (span > 4) score += (span - 4) * 55;
+      else score += span * 4.5;
+
+      // Prefer contiguous strummed strings (prevents awkward muted gaps in the middle of guitar chords)
+      score += stringGaps * 7.5;
+
+      for (const item of current) {
+        if (item.fret === 0) {
+          score -= 4.2;
+        } else {
+          score += item.fret * 2.5;
+          if (item.fret > 4) score += (item.fret - 4) * 9;
+        }
+      }
+
+      // Prefer chord root in the bass on non-reentrant instruments (Guitar / Low-G Ukulele)
+      if (instrument.id !== 'ukulele_std') {
+        const lowestNote = current.reduce((a, b) => (b.midi < a.midi ? b : a), current[0]);
+        if (((lowestNote.midi % 12) + 12) % 12 === rootPc) {
+          score -= 3.5;
+        }
+      }
+
+      // Deterministic tie-breaker
+      for (const item of current) {
+        score += item.string * 0.01;
+      }
+
+      if (score < bestScore) {
+        bestScore = score;
+        best = [...current];
+      }
+    };
+
+    const backtrack = (idx: number) => {
+      if (idx === slotCandidates.length) {
+        evaluate();
+        return;
+      }
+      for (const cand of slotCandidates[idx]) {
+        if (usedStrings.has(cand.string)) continue;
+        usedStrings.add(cand.string);
+        current.push(cand);
+        backtrack(idx + 1);
+        current.pop();
+        usedStrings.delete(cand.string);
+      }
+    };
+
+    backtrack(0);
+    if (!best) return null;
+
+    return (best as { string: number; fret: number; midi: number }[]).map((item) => ({
+      midi: item.midi,
+      originalMidi: item.midi,
+      string: item.string,
+      fret: item.fret,
+      folded: !uniqueRaw.includes(item.midi),
+    }));
+  };
+
+  return solveWithMaxFret(5) ?? solveWithMaxFret(9) ?? solveWithMaxFret(instrument.fretCount);
+}
+
+/**
  * 100% Fixed & Deterministic 1-to-1 Fret Mapper:
  * Every single piano key ALWAYS maps to the EXACT SAME string & fret number
  * (lowest fret / open string first), regardless of what notes were played before!
@@ -135,6 +259,8 @@ export function mapMidiNotesToFrets(
     }
   }
 
+  const inputDistinctPcs = new Set(uniqueRaw.map((m) => ((m % 12) + 12) % 12));
+
   // Limit simultaneous chord voices to stringCount while preserving distinct chord tones (root, 3rd, 5th, melody)
   let limited = dedupedByMidi;
   if (dedupedByMidi.length > instrument.stringCount) {
@@ -188,19 +314,21 @@ export function mapMidiNotesToFrets(
     const span = fretted.length > 1 ? maxFret - minFret : 0;
 
     let score = 0;
-    // Heavy penalty for unplayable hand stretch (> 4 frets)
+    // Heavy penalty for unplayable hand stretch (> 4 frets), gentle weight for comfortable 1..3 fret spans
     if (span > 4) score += (span - 4) * 38;
-    else score += span * 4;
+    else if (span === 4) score += 10;
+    else score += span * 1.8;
 
     // Strictly deterministic open/low-fret preference (zero moving anchor!)
     for (const item of current) {
       if (item.fret === 0) {
-        score -= 4.0;
+        score -= 3.5;
       } else {
-        score += item.fret * 2.2;
+        score += item.fret * 2.8;
+        if (item.fret >= 5) score += (item.fret - 4) * 2.5;
       }
       if (item.fret > 12) {
-        score += (item.fret - 12) * 3.0;
+        score += (item.fret - 12) * 3.5;
       }
       // Subtle deterministic tie-breaker by string number
       score += item.string * 0.01;
@@ -246,6 +374,30 @@ export function mapMidiNotesToFrets(
   backtrack(0);
 
   const solved = bestAssignment as AssignedItem[] | null;
+
+  // Check whether exact-pitch voicing dropped chord tones, exceeded first-fret comfort (>5),
+  // or compressed a wider chord (e.g. 5-6 string guitar chord -> 4-string ukulele)
+  const solvedPcs = new Set((solved ?? []).map((a) => ((a.midi % 12) + 12) % 12));
+  const expectedPcCount = Math.min(inputDistinctPcs.size, instrument.stringCount);
+  const solvedMaxFret = solved ? Math.max(0, ...solved.map((a) => a.fret)) : 99;
+  const needsFirstFretRevoice =
+    autoOctaveFold &&
+    uniqueRaw.length >= 2 &&
+    (!solved ||
+      solvedPcs.size < expectedPcCount ||
+      solvedMaxFret > 5 ||
+      uniqueRaw.length > instrument.stringCount ||
+      prepared.some((p) => p.folded));
+
+  if (needsFirstFretRevoice) {
+    const voiced = voiceChordOnFirstFrets(uniqueRaw, instrument);
+    if (voiced && voiced.length >= expectedPcCount) {
+      const voicedMaxFret = Math.max(0, ...voiced.map((v) => v.fret));
+      if (!solved || solvedPcs.size < expectedPcCount || voicedMaxFret <= solvedMaxFret) {
+        return voiced;
+      }
+    }
+  }
 
   // Fallback greedy assignment if chord has duplicate pitches requiring distinct strings
   if (!solved) {
@@ -420,8 +572,11 @@ export function appendBeatToMeasures(
 }
 
 /**
- * Finds the best uniform octave shift (-24, -12, 0, +12, +24 semitones) for an entire song
- * so converting Guitar <-> Ukulele preserves ALL melodic intervals without per-note octave jumps!
+ * Finds the best uniform EXACT-OCTAVE shift (-24, -12, 0, +12, +24) for a song on the target instrument.
+ * Never alters the musical key or note names (a C stays a C, Am stays Am):
+ * - #1 priority: ZERO octave-wrapping jumps / false notes (every note keeps its exact octave relationship)
+ * - Allows frets 0..12 cleanly while strongly preferring comfortable frets 0..7
+ * - Strongly avoids ultra-high frets (> 12) whenever 0..12 can hold the song cleanly
  */
 export function findOptimalOctaveShift(
   allMidis: number[],
@@ -431,36 +586,58 @@ export function findOptimalOctaveShift(
 
   const { minMidi, maxMidi } = getInstrumentRange(targetInstrument);
   const highestOpen = Math.max(...targetInstrument.tuning);
-  const comfortableMax = Math.min(maxMidi, highestOpen + 12); // Prefer frets 0..12
-  const sweetCenter = (minMidi + comfortableMax) / 2;
+  // Preferred warm zone: frets 0..7 (e.g. C4..E5 on Ukulele, E2..B4 on Guitar)
+  const fret7Max = Math.min(maxMidi, highestOpen + 7);
+  // Allowed comfort ceiling: frets 0..12 (e.g. C4..A5 on Ukulele, E2..E5 on Guitar)
+  const fret12Max = Math.min(maxMidi, highestOpen + 12);
+  const idealCenter = (minMidi + fret7Max) / 2;
 
-  const candidates = [-24, -12, 0, 12, 24];
+  const candidateShifts = [-24, -12, 0, 12, 24];
   let bestShift = 0;
   let bestScore = Infinity;
 
-  for (const shift of candidates) {
-    let outOfRange = 0;
-    let aboveComfort = 0;
+  for (const shift of candidateShifts) {
+    let belowMin = 0;
+    let aboveMax = 0;
+    let fretRangePenalty = 0;
+    let totalFretCost = 0;
     let sum = 0;
 
     for (const m of allMidis) {
       const shifted = m + shift;
       sum += shifted;
-      if (shifted < minMidi || shifted > maxMidi) {
-        outOfRange++;
-      } else if (shifted > comfortableMax) {
-        aboveComfort++;
+
+      if (shifted < minMidi) {
+        belowMin++;
+      } else if (shifted > maxMidi) {
+        aboveMax++;
+      } else {
+        const pos = mapMidiNotesToFrets([shifted], targetInstrument, 0, true)[0];
+        const fret = pos?.fret ?? 0;
+        totalFretCost += fret;
+
+        if (shifted > fret12Max) {
+          // Heavily penalize squeaky frets above 12 (e.g. frets 13..18 on ukulele)
+          fretRangePenalty += 620 + (shifted - fret12Max) * 105;
+        } else if (shifted > fret7Max) {
+          // Frets 8..12 are allowed whenever needed to preserve the exact octave (zero false notes),
+          // while preferring frets 0..7 whenever both shifts fit cleanly!
+          fretRangePenalty += 24 + (shifted - fret7Max) * 10;
+        }
       }
     }
 
     const avg = sum / allMidis.length;
-    // Heavy penalty for ANY out-of-range note (which would break melodic contour!),
-    // moderate penalty for notes above fret 12, tiny tie-breaker preferring sweet center & shift=0.
+    const avgFret = totalFretCost / allMidis.length;
+    const shiftTieBreak = shift === 0 ? 0 : Math.abs(shift) === 12 ? 4 : 9;
+
     const score =
-      outOfRange * 1000 +
-      aboveComfort * 18 +
-      Math.abs(avg - sweetCenter) * 0.4 +
-      Math.abs(shift) * 0.05;
+      belowMin * 520 +
+      aboveMax * 1200 +
+      fretRangePenalty +
+      avgFret * 6 +
+      Math.abs(avg - idealCenter) * 0.5 +
+      shiftTieBreak;
 
     if (score < bestScore) {
       bestScore = score;
@@ -472,41 +649,65 @@ export function findOptimalOctaveShift(
 }
 
 /**
+ * Transposes a chord symbol (e.g. "Am", "F#m7", "Bb") cleanly by a semitone offset.
+ */
+function transposeChordLabel(label: string, semitones: number): string {
+  const shift = ((semitones % 12) + 12) % 12;
+  if (shift === 0) return label;
+  const match = label.match(/^([A-G])([#b]?)(.*)$/);
+  if (!match) return label;
+  const [, letter, accidental, suffix] = match;
+  const baseIdx = NOTE_NAMES_SHARP.indexOf(letter);
+  if (baseIdx === -1) return label;
+  const accOffset = accidental === '#' ? 1 : accidental === 'b' ? -1 : 0;
+  const newIdx = (baseIdx + accOffset + shift + 12) % 12;
+  return `${NOTE_NAMES_SHARP[newIdx]}${suffix}`;
+}
+
+/**
  * Re-maps an entire song's tablature to a different target fretted instrument
  * (e.g., instantly converting a Guitar 6-string tab to Ukulele 4-string tab or vice versa)
- * using uniform song-wide octave transposition so NO melody note jumps to the wrong octave!
+ * keeping melodies and chords warm and playable on the first frets (0..5) with zero false notes!
  */
 export function remapMeasuresToInstrument(
   measures: TabMeasure[],
   targetInstrument: TargetInstrument,
   autoOctaveFold = true
 ): TabMeasure[] {
-  // 1. Collect all source pitches across the whole song to choose ONE clean uniform octave shift
-  const allSourceMidis: number[] = [];
+  // 1. Evaluate transposition strictly on single-note melody pitches so chords never push
+  //    melodies up to high frets. For chord-only songs, keep the exact same key (0 or -12 octave
+  //    drop when moving high Ukulele chords onto Guitar's warm open-chord zone)!
+  const melodyMidis: number[] = [];
+  const chordMidis: number[] = [];
   for (const measure of measures) {
     for (const beat of measure.beats) {
       if (beat.isRest || beat.notes.length === 0) continue;
-      const beatMidis = beat.notes
-        .map((n) => n.originalMidi || n.midi)
-        .sort((a, b) => a - b);
-      // If converting a dense 5-6 string guitar chord down to a 4-string instrument,
-      // evaluate octave fit on the upper playable voices so deep bass duplicates don't force fret 14+.
-      const sampled =
-        beatMidis.length > targetInstrument.stringCount
-          ? beatMidis.slice(-targetInstrument.stringCount)
-          : beatMidis;
-      allSourceMidis.push(...sampled);
+      if (beat.notes.length === 1) {
+        melodyMidis.push(beat.notes[0].originalMidi || beat.notes[0].midi);
+      } else {
+        for (const n of beat.notes) {
+          chordMidis.push(n.originalMidi || n.midi);
+        }
+      }
     }
   }
 
-  const octaveShift = findOptimalOctaveShift(allSourceMidis, targetInstrument);
+  let semitoneShift = 0;
+  if (melodyMidis.length > 0) {
+    semitoneShift = findOptimalOctaveShift(melodyMidis, targetInstrument);
+  } else if (chordMidis.length > 0 && targetInstrument.family === 'guitar') {
+    const avgChordMidi = chordMidis.reduce((a, b) => a + b, 0) / chordMidis.length;
+    if (avgChordMidi >= 62) {
+      semitoneShift = -12;
+    }
+  }
 
   return measures.map((measure) => ({
     ...measure,
     beats: measure.beats.map((beat) => {
       if (beat.isRest || beat.notes.length === 0) return beat;
       const rawMidis = beat.notes.map((n) => n.originalMidi || n.midi);
-      const shiftedMidis = rawMidis.map((m) => m + octaveShift);
+      const shiftedMidis = rawMidis.map((m) => m + semitoneShift);
       const avgVel = Math.round(
         beat.notes.reduce((sum, n) => sum + n.velocity, 0) / beat.notes.length
       );
@@ -519,15 +720,25 @@ export function remapMeasuresToInstrument(
       ).map((mappedNote) => ({
         ...mappedNote,
         // Keep the song's true unshifted source pitch in originalMidi so round-trip conversion
-        // (e.g. Guitar -> Ukulele -> Guitar) returns cleanly to the exact original octave!
-        originalMidi: (mappedNote.originalMidi ?? mappedNote.midi) - octaveShift,
+        // (e.g. Guitar -> Ukulele -> Guitar) returns cleanly to the exact original notes!
+        originalMidi: (mappedNote.originalMidi ?? mappedNote.midi) - semitoneShift,
       }));
       if (beat.notes.length === 1 && newNotes.length === 1) {
         newNotes[0].techniques = { ...beat.notes[0].techniques };
       }
+
+      const sourceChordLabel = beat.originalChordLabel ?? beat.chordLabel;
+      const nextChordLabel = sourceChordLabel
+        ? transposeChordLabel(sourceChordLabel, semitoneShift)
+        : newNotes.length >= 2
+          ? detectChordName(newNotes.map((n) => n.midi))
+          : undefined;
+
       return {
         ...beat,
         notes: newNotes,
+        chordLabel: nextChordLabel,
+        originalChordLabel: sourceChordLabel,
       };
     }),
   }));
