@@ -262,7 +262,18 @@ export function StudioTopBar({
           )}
         </button>
 
-        {/* 7. CLEAN MENU (Holds All Extra Options Out of Sight!) */}
+        {/* 7. SAVED SONGS LIBRARY (1-Tap Save, Name & Reopen!) */}
+        <button
+          type="button"
+          onClick={onOpenProjects}
+          title="Ouvrir, nommer ou enregistrer mes morceaux"
+          className="min-h-[42px] px-3 sm:px-3.5 rounded-2xl border-2 border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs sm:text-sm font-extrabold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <FolderOpen className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="hidden lg:inline">Morceaux</span>
+        </button>
+
+        {/* 8. CLEAN MENU (Holds All Extra Options Out of Sight!) */}
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}

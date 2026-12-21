@@ -1,46 +1,116 @@
-import { FileMusic, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  FileMusic,
+  Pencil,
+  Plus,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { SongProject } from '../types/music';
 import { DEMO_SONGS, getSoundPreset, getTargetInstrument } from '../data/instruments';
 
 interface ProjectsModalProps {
-  currentSongId: string;
+  currentSong: SongProject;
   savedSongs: SongProject[];
+  onRenameSong: (songId: string, newTitle: string) => void;
   onLoadSong: (song: SongProject) => void;
-  onCreateNewSong: () => void;
+  onCreateNewSong: (initialTitle?: string) => void;
   onDeleteSavedSong: (id: string) => void;
   onClose: () => void;
 }
 
+function countSongNotes(song: SongProject): number {
+  const tracks = song.tracks && song.tracks.length > 0 ? song.tracks : [{ measures: song.measures }];
+  let total = 0;
+  for (const tr of tracks) {
+    for (const m of tr.measures ?? []) {
+      for (const b of m.beats ?? []) {
+        if (!b.isRest && b.notes.length > 0) total += 1;
+      }
+    }
+  }
+  return total;
+}
+
+function formatSavedDate(ts: number): string {
+  try {
+    const d = new Date(ts);
+    const now = new Date();
+    const isSameDay =
+      d.getDate() === now.getDate() &&
+      d.getMonth() === now.getMonth() &&
+      d.getFullYear() === now.getFullYear();
+    const timeStr = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (isSameDay) return `Aujourd’hui à ${timeStr}`;
+    return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })} à ${timeStr}`;
+  } catch {
+    return '';
+  }
+}
+
 export function ProjectsModal({
-  currentSongId,
+  currentSong,
   savedSongs,
+  onRenameSong,
   onLoadSong,
   onCreateNewSong,
   onDeleteSavedSong,
   onClose,
 }: ProjectsModalProps) {
+  const [titleDraft, setTitleDraft] = useState(currentSong.title || '');
+  const [justSaved, setJustSaved] = useState(false);
+  const [editingSongId, setEditingSongId] = useState<string | null>(null);
+  const [editingSongTitle, setEditingSongTitle] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTitleDraft(currentSong.title || '');
+  }, [currentSong.id, currentSong.title]);
+
+  const handleSaveCurrentTitle = () => {
+    const clean = titleDraft.trim() || 'Mon morceau';
+    setTitleDraft(clean);
+    onRenameSong(currentSong.id, clean);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1800);
+  };
+
+  const handleCommitInlineRename = (songId: string) => {
+    const clean = editingSongTitle.trim();
+    if (clean) {
+      onRenameSong(songId, clean);
+    }
+    setEditingSongId(null);
+  };
+
+  const sortedSongs = [...savedSongs].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="projects-modal-title"
-      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[86dvh] flex flex-col overflow-hidden text-slate-800">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-gradient-to-r from-sky-50 via-white to-amber-50 shrink-0">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col overflow-hidden text-slate-800">
+        {/* Header */}
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-gradient-to-r from-sky-50 via-white to-amber-50 shrink-0">
           <div>
-            <h2 id="projects-modal-title" className="text-base font-bold text-slate-900">
-              Mes Morceaux &amp; Exemples
+            <h2 id="projects-modal-title" className="text-base font-extrabold text-slate-900">
+              Mes Morceaux
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Sauvegarde locale automatique sur cet appareil.
+              Donne un nom à tes morceaux pour les garder en mémoire et les retravailler quand tu veux.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onCreateNewSong}
-              className="min-h-[38px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              onClick={() => onCreateNewSong()}
+              className="min-h-[38px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
             >
               <Plus className="w-4 h-4" />
               <span>Nouveau</span>
@@ -56,62 +126,233 @@ export function ProjectsModal({
           </div>
         </div>
 
+        {/* Active Song Name & Instant Save Bar */}
+        <div className="px-5 py-3.5 bg-emerald-50/70 border-b border-emerald-200/80 shrink-0">
+          <label
+            htmlFor="current-song-name-input"
+            className="block text-[11px] font-extrabold uppercase tracking-wider text-emerald-800 mb-1.5"
+          >
+            Nom du morceau en cours
+          </label>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSaveCurrentTitle();
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              id="current-song-name-input"
+              type="text"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              placeholder="Ex : Bella Ciao Ukulélé, Ma mélodie..."
+              className="flex-1 min-h-[40px] px-3.5 rounded-xl border-2 border-emerald-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="submit"
+              className={`min-h-[40px] px-4 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-xs ${
+                justSaved
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              }`}
+            >
+              {justSaved ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Enregistré !</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>Enregistrer</span>
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+
+        {/* Saved Songs List + Starter Examples */}
         <div className="p-5 overflow-y-auto tab-scroll-light space-y-5 bg-slate-50/50">
-          <div className="space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-              Compositions enregistrées ({savedSongs.length})
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+              Morceaux gardés en mémoire ({sortedSongs.length})
             </h3>
-            {savedSongs.map((song) => {
+
+            {sortedSongs.map((song) => {
               const inst = getTargetInstrument(song.targetInstrumentId);
               const sound = getSoundPreset(song.soundPresetId);
-              const isCurrent = song.id === currentSongId;
+              const isCurrent = song.id === currentSong.id;
+              const isConfirmingDelete = confirmDeleteId === song.id;
+              const isRenaming = editingSongId === song.id;
+              const noteCount = countSongNotes(song);
+              const tsLabel = `${song.timeSignature?.numerator ?? 4}/${song.timeSignature?.denominator ?? 4}`;
+
               return (
                 <div
                   key={song.id}
-                  onClick={() => onLoadSong(song)}
-                  className={`rounded-xl border-2 p-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors bg-white ${
-                    isCurrent
-                      ? 'border-amber-500 bg-amber-50/40'
-                      : 'border-slate-200 hover:border-sky-300'
+                  onClick={() => {
+                    if (!isConfirmingDelete && !isRenaming) {
+                      onLoadSong(song);
+                    }
+                  }}
+                  className={`rounded-xl border-2 p-3.5 transition-colors bg-white ${
+                    isConfirmingDelete
+                      ? 'border-red-400 bg-red-50/40'
+                      : isCurrent
+                        ? 'border-emerald-500 bg-emerald-50/30 cursor-pointer'
+                        : 'border-slate-200 hover:border-sky-300 cursor-pointer'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 truncate">
-                      {song.title || 'Sans titre'}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      {isRenaming ? (
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingSongTitle}
+                            onChange={(e) => setEditingSongTitle(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleCommitInlineRename(song.id);
+                              if (e.key === 'Escape') setEditingSongId(null);
+                            }}
+                            className="flex-1 min-h-[34px] px-2.5 rounded-lg border-2 border-sky-400 bg-white text-sm font-bold text-slate-900 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleCommitInlineRename(song.id)}
+                            className="h-[34px] px-2.5 rounded-lg bg-sky-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSongId(null)}
+                            className="h-[34px] px-2 rounded-lg bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-extrabold text-slate-900 truncate">
+                            {song.title || 'Sans titre'}
+                          </span>
+                          {isCurrent && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold shrink-0">
+                              En cours
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-slate-700">{inst.shortName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{sound.name}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tab">{tsLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tab">{song.tempo} BPM</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{noteCount} note{noteCount > 1 ? 's' : ''}</span>
+                        {song.updatedAt ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-slate-400">{formatSavedDate(song.updatedAt)}</span>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap gap-1.5">
-                      <span>{inst.shortName}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{sound.name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tab">{song.tempo} BPM</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs font-bold text-amber-600">
-                      {isCurrent ? 'Ouvert' : 'Ouvrir'}
-                    </span>
-                    {savedSongs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteSavedSong(song.id);
-                        }}
-                        aria-label={`Supprimer ${song.title}`}
-                        className="w-8 h-8 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600 flex items-center justify-center cursor-pointer"
+
+                    {!isConfirmingDelete && !isRenaming && (
+                      <div
+                        className="flex items-center gap-1.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => onLoadSong(song)}
+                            className="h-8 px-3 rounded-lg bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-800 text-xs font-extrabold cursor-pointer"
+                          >
+                            Ouvrir
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            setEditingSongId(song.id);
+                            setEditingSongTitle(song.title || '');
+                          }}
+                          title="Renommer ce morceau"
+                          aria-label={`Renommer ${song.title}`}
+                          className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSongId(null);
+                            setConfirmDeleteId(song.id);
+                          }}
+                          title="Supprimer ce morceau"
+                          aria-label={`Supprimer ${song.title}`}
+                          className="h-8 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Supprimer</span>
+                        </button>
+                      </div>
                     )}
                   </div>
+
+                  {/* Safe 2-Step Delete Validation Box */}
+                  {isConfirmingDelete && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-3 pt-3 border-t border-red-200 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 text-xs font-bold text-red-800">
+                        <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                        <span>
+                          Veux-tu vraiment supprimer « {song.title || 'Sans titre'} » ?
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteSavedSong(song.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                        >
+                          Oui, supprimer
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
               Exemples prêts à jouer
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -122,7 +363,13 @@ export function ProjectsModal({
                   <button
                     key={demo.id}
                     type="button"
-                    onClick={() => onLoadSong({ ...demo, id: `copy_${Date.now()}` })}
+                    onClick={() =>
+                      onLoadSong({
+                        ...demo,
+                        id: `copy_${Date.now()}`,
+                        updatedAt: Date.now(),
+                      })
+                    }
                     className="text-left rounded-xl border border-slate-200 bg-white hover:border-amber-400 p-3.5 flex items-start gap-2.5 transition-colors cursor-pointer"
                   >
                     <FileMusic className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />

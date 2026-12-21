@@ -10,6 +10,7 @@ import type {
   SoundPreset,
   TabBeat,
   TargetInstrumentId,
+  TimeSignature,
 } from './types/music';
 import {
   DRUM_LANES,
@@ -25,12 +26,15 @@ import {
   appendBeatToMeasures,
   buildTabNotesFromMidi,
   createId,
+  deleteBeatByIdInMeasures,
   detectChordName,
   getMeasuresTotalSixteenths,
   insertBeatAtSixteenthStep,
+  insertBeatRelativeInMeasures,
   quantizeDurationFromMs,
   quantizeRestFromMs,
   remapMeasuresToInstrument,
+  repackMeasuresToTimeSignature,
   updateBeatDurationInMeasures,
 } from './engine/tabMapper';
 import { StudioTopBar } from './components/StudioTopBar';
@@ -380,7 +384,7 @@ export default function App() {
       const next =
         idx >= 0 ? prev.map((s, i) => (i === idx ? updated : s)) : [updated, ...prev];
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 16)));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 60)));
       } catch {
         // Ignore quota errors if very large voice clips exist
       }
@@ -1214,6 +1218,84 @@ export default function App() {
     });
   }, [selectedDuration, updateActiveTrack]);
 
+  const handleInsertRestRelative = useCallback(
+    (targetBeatId: string, position: 'before' | 'after'): string => {
+      lastCapturedBeatRef.current = null;
+      const newId = createId('rest');
+      const restDuration: NoteDurationValue = holdDurationAutoRef.current ? 0 : selectedDuration;
+      const restBeat: TabBeat = {
+        id: newId,
+        duration: restDuration,
+        isRest: true,
+        notes: [],
+      };
+      updateActiveTrack((tr) => ({
+        ...tr,
+        measures: insertBeatRelativeInMeasures(
+          tr.measures,
+          targetBeatId,
+          position,
+          restBeat,
+          songRef.current.timeSignature
+        ),
+      }));
+      return newId;
+    },
+    [selectedDuration, updateActiveTrack]
+  );
+
+  const handleDeleteBeat = useCallback(
+    (beatId: string) => {
+      lastCapturedBeatRef.current = null;
+      updateActiveTrack((tr) => ({
+        ...tr,
+        measures: deleteBeatByIdInMeasures(
+          tr.measures,
+          beatId,
+          songRef.current.timeSignature
+        ),
+      }));
+    },
+    [updateActiveTrack]
+  );
+
+  const handleChangeTimeSignature = useCallback(
+    (nextTs: TimeSignature) => {
+      lastCapturedBeatRef.current = null;
+      commitSongMutation((prev) => ({
+        ...prev,
+        timeSignature: nextTs,
+        tracks: (prev.tracks ?? []).map((tr) => ({
+          ...tr,
+          measures: repackMeasuresToTimeSignature(tr.measures, nextTs),
+        })),
+      }));
+    },
+    [commitSongMutation]
+  );
+
+  const handleUpdateBeatDuration = useCallback(
+    (beatId: string, newDuration: NoteDurationValue) => {
+      updateActiveTrack((tr) => ({
+        ...tr,
+        measures: updateBeatDurationInMeasures(
+          tr.measures,
+          beatId,
+          newDuration,
+          songRef.current.timeSignature
+        ),
+      }));
+    },
+    [updateActiveTrack]
+  );
+
+  const handleAuditionMidi = useCallback(
+    (midi: number) => {
+      audioEngine.playScheduledNote(midi, 0.55, 94, soundPreset, 0);
+    },
+    [soundPreset]
+  );
+
   const handleAuditionBeat = useCallback(
     (beat: TabBeat) => {
       if (beat.isRest || beat.notes.length === 0) return;
@@ -1333,6 +1415,9 @@ export default function App() {
         selectedDuration={selectedDuration}
         onChangeDuration={setSelectedDuration}
         onInsertRest={handleInsertRest}
+        onInsertRestRelative={handleInsertRestRelative}
+        timeSignature={song.timeSignature}
+        onChangeTimeSignature={handleChangeTimeSignature}
         onSelectTrack={handleSelectTrack}
         onQuickAddTrack={() => setTracksOpen(true)}
         onOpenMic={() => {
@@ -1346,6 +1431,8 @@ export default function App() {
         canUndo={undoStack.length > 0}
         onClearTrack={handleClear}
         onAuditionBeat={handleAuditionBeat}
+        onAuditionMidi={handleAuditionMidi}
+        onUpdateBeatDuration={handleUpdateBeatDuration}
         onUpdateNote={(mIdx, bIdx, noteId, updater) => {
           updateActiveTrack((tr) => ({
             ...tr,
@@ -1366,14 +1453,7 @@ export default function App() {
             ),
           }));
         }}
-        onDeleteBeat={(mIdx, bIdx) => {
-          updateActiveTrack((tr) => ({
-            ...tr,
-            measures: tr.measures.map((m, mi) =>
-              mi !== mIdx ? m : { ...m, beats: m.beats.filter((_, bi) => bi !== bIdx) }
-            ),
-          }));
-        }}
+        onDeleteBeat={handleDeleteBeat}
       />
 
       {/* 3. Full-Width Interactive Play Surface: Piano 25-Key Keyboard OR Guitar 6-String Neck OR Ukulele 4-String Neck */}
@@ -1660,8 +1740,25 @@ export default function App() {
       {/* Saved Projects Modal */}
       {projectsOpen && (
         <ProjectsModal
-          currentSongId={song.id}
+          currentSong={song}
           savedSongs={savedSongs}
+          onRenameSong={(songId, newTitle) => {
+            const cleanTitle = newTitle.trim() || 'Mon morceau';
+            if (songId === song.id) {
+              setSong((prev) => ({ ...prev, title: cleanTitle, updatedAt: Date.now() }));
+            }
+            setSavedSongs((prev) => {
+              const next = prev.map((s) =>
+                s.id === songId ? { ...s, title: cleanTitle, updatedAt: Date.now() } : s
+              );
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(next.slice(0, 60)));
+              } catch {
+                // Ignore
+              }
+              return next;
+            });
+          }}
           onLoadSong={(loaded) => {
             stopPlayback();
             const normalized = normalizeProject(loaded);
@@ -1674,9 +1771,12 @@ export default function App() {
             setBaseOctave(loadedPreset.defaultOctave);
             setProjectsOpen(false);
           }}
-          onCreateNewSong={() => {
+          onCreateNewSong={(initialTitle) => {
             stopPlayback();
             const fresh = createEmptySong(song.targetInstrumentId);
+            if (initialTitle && initialTitle.trim()) {
+              fresh.title = initialTitle.trim();
+            }
             setSong(fresh);
             setUndoStack([]);
             const freshPreset = resolveSoundPreset(
@@ -1684,19 +1784,29 @@ export default function App() {
               fresh.customSamplers ?? []
             );
             setBaseOctave(freshPreset.defaultOctave);
-            setProjectsOpen(false);
           }}
           onDeleteSavedSong={(id) => {
             setSavedSongs((prev) => {
               const remaining = prev.filter((s) => s.id !== id);
-              if (remaining.length === 0) return prev;
+              if (remaining.length === 0) {
+                const fresh = createEmptySong(song.targetInstrumentId);
+                try {
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify([fresh]));
+                } catch {
+                  // Ignore
+                }
+                setSong(fresh);
+                setUndoStack([]);
+                return [fresh];
+              }
               try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining.slice(0, 60)));
               } catch {
                 // Ignore
               }
               if (song.id === id) {
                 setSong(normalizeProject(remaining[0]));
+                setUndoStack([]);
               }
               return remaining;
             });

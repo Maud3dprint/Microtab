@@ -579,8 +579,49 @@ export function insertBeatAtSixteenthStep(
 }
 
 /**
- * Updates a specific beat's musical duration (e.g. when the user releases a held piano key)
- * and re-flows measures cleanly if the lengthened note overflows the measure capacity.
+ * Internal helper: packs a flat ordered list of beats cleanly into measures matching `ts`.
+ */
+function packFlatBeatsIntoMeasures(
+  flatBeats: TabBeat[],
+  existingMeasures: TabMeasure[],
+  ts: TimeSignature
+): TabMeasure[] {
+  const cap = getMeasureCapacitySixteenths(ts);
+  if (flatBeats.length === 0) {
+    return [{ id: existingMeasures[0]?.id ?? createId('m'), beats: [] }];
+  }
+
+  const repacked: TabMeasure[] = [{ id: existingMeasures[0]?.id ?? createId('m'), beats: [] }];
+  let currentUsed = 0;
+
+  for (const b of flatBeats) {
+    const size = getDurationSixteenths(b.duration, b.dotted);
+    if (currentUsed > 0 && currentUsed + size > cap + 0.001) {
+      const nextIdx = repacked.length;
+      repacked.push({ id: existingMeasures[nextIdx]?.id ?? createId('m'), beats: [b] });
+      currentUsed = size;
+    } else {
+      repacked[repacked.length - 1].beats.push(b);
+      currentUsed += size;
+      if (currentUsed >= cap - 0.001) {
+        currentUsed = 0;
+        const nextIdx = repacked.length;
+        repacked.push({ id: existingMeasures[nextIdx]?.id ?? createId('m'), beats: [] });
+      }
+    }
+  }
+
+  // Remove trailing empty measure if we already have at least one populated measure
+  while (repacked.length > 1 && repacked[repacked.length - 1].beats.length === 0) {
+    repacked.pop();
+  }
+
+  return repacked;
+}
+
+/**
+ * Updates a specific beat's musical duration (e.g. when the user releases a held piano key
+ * or adjusts a note/rest duration in the inspector) and re-flows measures cleanly.
  */
 export function updateBeatDurationInMeasures(
   measures: TabMeasure[],
@@ -588,7 +629,6 @@ export function updateBeatDurationInMeasures(
   newDuration: NoteDurationValue,
   ts: TimeSignature
 ): TabMeasure[] {
-  const cap = getMeasureCapacitySixteenths(ts);
   let found = false;
   const flatBeats: TabBeat[] = [];
   for (const m of measures) {
@@ -602,31 +642,72 @@ export function updateBeatDurationInMeasures(
     }
   }
   if (!found) return measures;
+  return packFlatBeatsIntoMeasures(flatBeats, measures, ts);
+}
 
-  const repacked: TabMeasure[] = [{ id: measures[0]?.id ?? createId('m'), beats: [] }];
-  let currentUsed = 0;
-
-  for (const b of flatBeats) {
-    const size = getDurationSixteenths(b.duration, b.dotted);
-    if (currentUsed > 0 && currentUsed + size > cap + 0.001) {
-      const nextIdx = repacked.length;
-      repacked.push({ id: measures[nextIdx]?.id ?? createId('m'), beats: [b] });
-      currentUsed = size;
-    } else {
-      repacked[repacked.length - 1].beats.push(b);
-      currentUsed += size;
-      if (currentUsed >= cap - 0.001) {
-        currentUsed = 0;
-        const nextIdx = repacked.length;
-        repacked.push({ id: measures[nextIdx]?.id ?? createId('m'), beats: [] });
+/**
+ * Inserts a new beat (e.g. a rest/silence) directly BEFORE or AFTER a specific beat ID,
+ * and re-flows measures cleanly according to the active time signature.
+ */
+export function insertBeatRelativeInMeasures(
+  measures: TabMeasure[],
+  targetBeatId: string,
+  position: 'before' | 'after',
+  newBeat: TabBeat,
+  ts: TimeSignature
+): TabMeasure[] {
+  const flatBeats: TabBeat[] = [];
+  let inserted = false;
+  for (const m of measures) {
+    for (const b of m.beats) {
+      if (b.id === targetBeatId && position === 'before') {
+        flatBeats.push(newBeat);
+        inserted = true;
+      }
+      flatBeats.push(b);
+      if (b.id === targetBeatId && position === 'after') {
+        flatBeats.push(newBeat);
+        inserted = true;
       }
     }
   }
-
-  // Remove trailing empty measure if we already have at least one populated measure
-  while (repacked.length > 1 && repacked[repacked.length - 1].beats.length === 0) {
-    repacked.pop();
+  if (!inserted) {
+    flatBeats.push(newBeat);
   }
+  return packFlatBeatsIntoMeasures(flatBeats, measures, ts);
+}
 
-  return repacked;
+/**
+ * Removes a beat by ID and cleanly re-packs remaining beats into measures.
+ */
+export function deleteBeatByIdInMeasures(
+  measures: TabMeasure[],
+  beatId: string,
+  ts: TimeSignature
+): TabMeasure[] {
+  const flatBeats: TabBeat[] = [];
+  for (const m of measures) {
+    for (const b of m.beats) {
+      if (b.id !== beatId) {
+        flatBeats.push(b);
+      }
+    }
+  }
+  return packFlatBeatsIntoMeasures(flatBeats, measures, ts);
+}
+
+/**
+ * Re-packs all beats in a measure array into a new TimeSignature (e.g. 4/4 -> 3/4 or 6/8).
+ */
+export function repackMeasuresToTimeSignature(
+  measures: TabMeasure[],
+  ts: TimeSignature
+): TabMeasure[] {
+  const flatBeats: TabBeat[] = [];
+  for (const m of measures) {
+    for (const b of m.beats) {
+      flatBeats.push(b);
+    }
+  }
+  return packFlatBeatsIntoMeasures(flatBeats, measures, ts);
 }

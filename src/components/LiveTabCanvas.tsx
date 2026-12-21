@@ -1,22 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Plus, Trash2, Undo2, VolumeX, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Mic,
+  Minus,
+  Plus,
+  Trash2,
+  Undo2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type {
   AudioClipTrack,
   ColorDisplayMode,
   NoteDurationValue,
-  NoteTechniques,
   SongTrack,
   TabBeat,
   TabMeasure,
   TabNote,
   TargetInstrument,
+  TimeSignature,
 } from '../types/music';
 import {
-  DURATION_OPTIONS,
   getDurationSixteenths,
   getNoteColorInfo,
 } from '../data/instruments';
-import { getAlternatePositions, midiToNoteName } from '../engine/tabMapper';
+import { midiToNoteName } from '../engine/tabMapper';
 
 interface LiveTabCanvasProps {
   measures: TabMeasure[];
@@ -32,6 +41,9 @@ interface LiveTabCanvasProps {
   selectedDuration: NoteDurationValue;
   onChangeDuration: (dur: NoteDurationValue) => void;
   onInsertRest: () => void;
+  onInsertRestRelative: (targetBeatId: string, position: 'before' | 'after') => string;
+  timeSignature: TimeSignature;
+  onChangeTimeSignature: (ts: TimeSignature) => void;
   onSelectTrack: (trackId: string) => void;
   onQuickAddTrack: () => void;
   onOpenMic: () => void;
@@ -42,13 +54,15 @@ interface LiveTabCanvasProps {
   canUndo: boolean;
   onClearTrack: () => void;
   onAuditionBeat: (beat: TabBeat) => void;
+  onAuditionMidi: (midi: number) => void;
+  onUpdateBeatDuration: (beatId: string, newDuration: NoteDurationValue) => void;
   onUpdateNote: (
     measureIndex: number,
     beatIndex: number,
     noteId: string,
     updater: (n: TabNote) => TabNote
   ) => void;
-  onDeleteBeat: (measureIndex: number, beatIndex: number) => void;
+  onDeleteBeat: (beatId: string) => void;
 }
 
 export type DynamicTier = 'p' | 'mf' | 'f';
@@ -59,14 +73,6 @@ export function velocityToDynamicTier(velocity: number): DynamicTier {
   return 'f';
 }
 
-const TECHNIQUE_CHIPS: { key: keyof NoteTechniques; label: string }[] = [
-  { key: 'hammerPull', label: 'H/P' },
-  { key: 'slide', label: 'Slide' },
-  { key: 'palmMute', label: 'PM' },
-  { key: 'letRing', label: 'Let Ring' },
-  { key: 'vibrato', label: 'Vibrato' },
-];
-
 function beatWidthPx(duration: NoteDurationValue, dotted?: boolean): number {
   const sixteenths = getDurationSixteenths(duration, dotted);
   if (sixteenths >= 16) return 116; // Ronde
@@ -76,13 +82,28 @@ function beatWidthPx(duration: NoteDurationValue, dotted?: boolean): number {
   return 44; // Double
 }
 
-function durationShortFr(duration: NoteDurationValue): string {
-  if (duration === -2) return 'Très long';
-  if (duration === -1) return 'Long';
-  if (duration === 0) return 'Moyen';
-  if (duration === 1) return 'Court';
-  return 'Rapide';
+function durationBeatsLabel(duration: NoteDurationValue): string {
+  if (duration === -2) return '4t';
+  if (duration === -1) return '2t';
+  if (duration === 0) return '1t';
+  if (duration === 1) return '½t';
+  return '¼t';
 }
+
+const TIME_SIGNATURES: TimeSignature[] = [
+  { numerator: 4, denominator: 4 },
+  { numerator: 3, denominator: 4 },
+  { numerator: 2, denominator: 4 },
+  { numerator: 6, denominator: 8 },
+];
+
+const BEAT_DURATION_BUTTONS: { value: NoteDurationValue; label: string; title: string }[] = [
+  { value: 2, label: '¼t', title: 'Très rapide (¼ temps)' },
+  { value: 1, label: '½t', title: 'Rapide (½ temps)' },
+  { value: 0, label: '1t', title: 'Normal (1 temps)' },
+  { value: -1, label: '2t', title: 'Long (2 temps)' },
+  { value: -2, label: '4t', title: 'Très long (4 temps)' },
+];
 
 export function LiveTabCanvas({
   measures,
@@ -98,6 +119,9 @@ export function LiveTabCanvas({
   selectedDuration,
   onChangeDuration,
   onInsertRest,
+  onInsertRestRelative,
+  timeSignature,
+  onChangeTimeSignature,
   onSelectTrack,
   onQuickAddTrack,
   onOpenMic,
@@ -108,15 +132,17 @@ export function LiveTabCanvas({
   canUndo,
   onClearTrack,
   onAuditionBeat,
+  onAuditionMidi,
+  onUpdateBeatDuration,
   onUpdateNote,
   onDeleteBeat,
 }: LiveTabCanvasProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [selectedRef, setSelectedRef] = useState<{
-    measureIndex: number;
-    beatIndex: number;
-    noteId: string;
+    beatId: string;
+    noteId: string | null;
   } | null>(null);
+  const prevBeatCountRef = useRef(0);
 
   const timelineBeats: {
     measureIndex: number;
@@ -143,15 +169,22 @@ export function LiveTabCanvas({
     timelineBeats.reduce((sum, item) => sum + item.widthPx, 0) + 140
   );
 
-  // Auto-scroll to rightmost newest note when recording/adding notes
+  // Auto-scroll to rightmost newest note only when appending new notes (not when editing in the middle)
   useEffect(() => {
-    if (!playingPosition && scrollContainerRef.current) {
+    const prevCount = prevBeatCountRef.current;
+    prevBeatCountRef.current = timelineBeats.length;
+    if (
+      !playingPosition &&
+      !selectedRef &&
+      timelineBeats.length > prevCount &&
+      scrollContainerRef.current
+    ) {
       scrollContainerRef.current.scrollTo({
         left: scrollContainerRef.current.scrollWidth,
         behavior: 'smooth',
       });
     }
-  }, [timelineBeats.length, playingPosition]);
+  }, [timelineBeats.length, playingPosition, selectedRef]);
 
   // Auto-scroll to playing beat during PLAY
   useEffect(() => {
@@ -164,14 +197,39 @@ export function LiveTabCanvas({
     }
   }, [playingPosition]);
 
+  const selectedTimelineIdx = selectedRef
+    ? timelineBeats.findIndex((item) => item.beat.id === selectedRef.beatId)
+    : -1;
+
   const selectedData = (() => {
-    if (!selectedRef) return null;
-    const m = measures[selectedRef.measureIndex];
-    const b = m?.beats[selectedRef.beatIndex];
-    const n = b?.notes.find((item) => item.id === selectedRef.noteId);
-    if (!m || !b || !n) return null;
-    return { beat: b, note: n, ...selectedRef };
+    if (!selectedRef || selectedTimelineIdx < 0) return null;
+    const entry = timelineBeats[selectedTimelineIdx];
+    const b = entry.beat;
+    const n = selectedRef.noteId
+      ? b.notes.find((item) => item.id === selectedRef.noteId) ?? b.notes[0] ?? null
+      : null;
+    return {
+      beat: b,
+      note: n,
+      measureIndex: entry.measureIndex,
+      beatIndex: entry.beatIndex,
+      timelineIdx: selectedTimelineIdx,
+    };
   })();
+
+  const selectTimelineIndex = (idx: number) => {
+    const entry = timelineBeats[idx];
+    if (!entry) return;
+    const firstNote = entry.beat.isRest ? null : entry.beat.notes[0]?.id ?? null;
+    setSelectedRef({ beatId: entry.beat.id, noteId: firstNote });
+    onAuditionBeat(entry.beat);
+    if (scrollContainerRef.current) {
+      const el = scrollContainerRef.current.querySelector(
+        `[data-beat="${entry.measureIndex}-${entry.beatIndex}"]`
+      ) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  };
 
   const stringCount = instrument.stringCount;
   const rowHeight = stringCount <= 4 ? 19 : stringCount <= 6 ? 14 : 12;
@@ -292,7 +350,7 @@ export function LiveTabCanvas({
               </button>
             </div>
 
-            {/* Step-by-Step Copy Controls: Simple Beat Counts (½t, 1t, 2t, 4t) + Pause + 4-Beat Dots */}
+            {/* Step-by-Step Copy Controls: Time Signature (3/4, 4/4...) + Beat Counts + Pause + Adaptive Measure Dots */}
             {!holdDurationAuto && (() => {
               const lastMeasure = measures[measures.length - 1];
               const usedSixteenths = lastMeasure
@@ -301,18 +359,35 @@ export function LiveTabCanvas({
                     0
                   )
                 : 0;
-              const filledBeats = usedSixteenths / 4; // out of 4 beats
-              const beatChoices: { value: NoteDurationValue; label: string; title: string }[] = [
-                { value: 1, label: '½t', title: 'Note rapide (½ temps)' },
-                { value: 0, label: '1t', title: 'Note normale (1 temps)' },
-                { value: -1, label: '2t', title: 'Note longue (2 temps)' },
-                { value: -2, label: '4t', title: 'Note très longue (4 temps)' },
-              ];
+              const unitSixteenths = 16 / timeSignature.denominator; // 4 for x/4, 2 for 6/8
+              const filledUnits = usedSixteenths / unitSixteenths;
+              const totalUnits = timeSignature.numerator;
+
+              const cycleTimeSignature = () => {
+                const idx = TIME_SIGNATURES.findIndex(
+                  (t) =>
+                    t.numerator === timeSignature.numerator &&
+                    t.denominator === timeSignature.denominator
+                );
+                const next = TIME_SIGNATURES[(idx + 1) % TIME_SIGNATURES.length];
+                onChangeTimeSignature(next);
+              };
 
               return (
                 <>
+                  {/* 1-Tap Time Signature Switcher (4/4, 3/4, 2/4, 6/8) */}
+                  <button
+                    type="button"
+                    onClick={cycleTimeSignature}
+                    title="Clique pour changer la mesure (4/4, 3/4, 2/4 ou 6/8)"
+                    className="h-7 px-2 rounded-xl bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 font-mono-tab text-[11px] font-extrabold text-indigo-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {timeSignature.numerator}/{timeSignature.denominator}
+                  </button>
+
+                  {/* Beat Duration Buttons: ½t, 1t, 2t, 4t */}
                   <div className="flex items-center bg-sky-50 border border-sky-200 rounded-xl p-0.5">
-                    {beatChoices.map((bc) => (
+                    {BEAT_DURATION_BUTTONS.filter((b) => b.value <= 1).map((bc) => (
                       <button
                         key={bc.value}
                         type="button"
@@ -329,26 +404,27 @@ export function LiveTabCanvas({
                     ))}
                   </div>
 
+                  {/* Clear Silence Button Showing Exact Duration (+ Pause 1t, ½t, 2t...) */}
                   <button
                     type="button"
                     onClick={onInsertRest}
-                    title="Ajouter une pause de la durée choisie"
+                    title={`Ajouter un silence de ${durationBeatsLabel(selectedDuration)}`}
                     className="h-7 px-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-[11px] font-extrabold text-amber-800 cursor-pointer whitespace-nowrap"
                   >
-                    + Pause
+                    + Pause {durationBeatsLabel(selectedDuration)}
                   </button>
 
-                  {/* Visual 4-Beat Measure Counter (M1: ● ● ○ ○) */}
+                  {/* Adaptive Visual Measure Beat Counter (e.g. 3 dots in 3/4, 4 dots in 4/4!) */}
                   <div
                     className="hidden md:flex items-center gap-1 h-7 px-2 rounded-xl bg-slate-50 border border-slate-200"
-                    title={`Mesure ${measures.length} : ${filledBeats} sur 4 temps`}
+                    title={`Mesure ${measures.length} : ${filledUnits} sur ${totalUnits} temps`}
                   >
                     <span className="font-mono-tab text-[10px] font-extrabold text-slate-500">
                       M{measures.length}
                     </span>
-                    {[1, 2, 3, 4].map((dotIdx) => {
-                      const isFull = filledBeats >= dotIdx - 0.01;
-                      const isHalf = !isFull && filledBeats >= dotIdx - 0.55;
+                    {Array.from({ length: totalUnits }, (_, idx) => idx + 1).map((dotIdx) => {
+                      const isFull = filledUnits >= dotIdx - 0.01;
+                      const isHalf = !isFull && filledUnits >= dotIdx - 0.55;
                       return (
                         <span
                           key={dotIdx}
@@ -498,20 +574,29 @@ export function LiveTabCanvas({
 
                       {/* Rest or Notes */}
                       {beat.isRest || beat.notes.length === 0 ? (
-                        <div
-                          className="absolute inset-x-0 flex items-center justify-center font-mono-tab text-sm font-bold text-slate-400"
-                          style={{ top: `${staffHeight / 2 + 2}px` }}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedRef({ beatId: beat.id, noteId: null });
+                          }}
+                          className={`absolute inset-x-1 flex items-center justify-center rounded-lg py-0.5 font-mono-tab text-xs font-extrabold transition-all cursor-pointer ${
+                            selectedRef?.beatId === beat.id
+                              ? 'bg-amber-100 text-amber-900 ring-2 ring-amber-500'
+                              : 'bg-slate-100/80 text-slate-500 hover:bg-amber-50 hover:text-amber-800'
+                          }`}
+                          style={{ top: `${Math.max(8, staffHeight / 2)}px` }}
+                          title={`Silence (${durationBeatsLabel(beat.duration)}) — clique pour changer la durée`}
                         >
                           —
-                        </div>
+                        </button>
                       ) : (
                         beat.notes.map((note) => {
                           const tier = velocityToDynamicTier(note.velocity);
                           const colorInfo = getNoteColorInfo(note.midi);
                           const topPx = 14 + (note.string - 1) * rowHeight - 12;
                           const isSelected =
-                            selectedRef?.measureIndex === measureIndex &&
-                            selectedRef?.beatIndex === beatIndex &&
+                            selectedRef?.beatId === beat.id &&
                             selectedRef?.noteId === note.id;
 
                           const bubbleColor =
@@ -554,14 +639,14 @@ export function LiveTabCanvas({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedRef({ measureIndex, beatIndex, noteId: note.id });
+                                  setSelectedRef({ beatId: beat.id, noteId: note.id });
                                   onAuditionBeat(beat);
                                 }}
                                 style={{ backgroundColor: bubbleColor }}
                                 className={`relative z-10 min-w-[26px] h-[25px] px-1.5 rounded-full text-white font-mono-tab text-[14px] sm:text-[15px] font-extrabold flex items-center justify-center leading-none shadow-xs transition-transform cursor-pointer ${
                                   isSelected ? 'ring-3 ring-slate-900 scale-115 z-20' : 'hover:scale-110'
                                 }`}
-                                title={`${colorInfo.frName} (${midiToNoteName(note.midi)}) · Corde ${instrument.stringLabels[note.string - 1]} · Case ${note.fret} · ${durationShortFr(beat.duration)}`}
+                                title={`${colorInfo.frName} (${midiToNoteName(note.midi)}) · Corde ${instrument.stringLabels[note.string - 1]} · Case ${note.fret} · ${durationBeatsLabel(beat.duration)}`}
                               >
                                 {note.techniques.deadNote ? 'X' : note.fret}
                               </button>
@@ -570,8 +655,15 @@ export function LiveTabCanvas({
                         })
                       )}
 
-                      {/* Clear Bottom Label: French Note Name (Do, Ré, Mi...) or Dynamic (p/mf/f) */}
-                      {!beat.isRest && beat.notes.length > 0 && (
+                      {/* Clear Bottom Label: French Note Name + Plain Beat Count OR Silence Beat Count */}
+                      {beat.isRest || beat.notes.length === 0 ? (
+                        <div
+                          className="absolute inset-x-0 text-center text-[10px] font-bold leading-none text-amber-700 truncate"
+                          style={{ top: `${staffHeight + 26}px` }}
+                        >
+                          Pause · {durationBeatsLabel(beat.duration)}
+                        </div>
+                      ) : (
                         <div
                           className="absolute inset-x-0 text-left pl-2.5 text-[10px] font-bold leading-none truncate"
                           style={{
@@ -587,9 +679,7 @@ export function LiveTabCanvas({
                           }}
                         >
                           {colorMode === 'notes'
-                            ? `${getNoteColorInfo(beat.notes[0].midi).frName}${
-                                sixteenths >= 4 ? ` · ${DURATION_OPTIONS.find((d) => d.value === beat.duration)?.shortLabel ?? ''}` : ''
-                              }`
+                            ? `${getNoteColorInfo(beat.notes[0].midi).frName} · ${durationBeatsLabel(beat.duration)}`
                             : beatTier}
                         </div>
                       )}
@@ -601,83 +691,232 @@ export function LiveTabCanvas({
           </div>
         </div>
 
-        {/* Clean Bright Note Inspector (when user taps any fret circle) */}
+        {/* Clean Bright Note & Silence Editor (Duration, String/Fret Fix, Insert Pause Before/After, Prev/Next!) */}
         {selectedData && (
-          <div className="pt-2 mt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="px-2 py-0.5 rounded-md font-bold text-white"
-                style={{ backgroundColor: getNoteColorInfo(selectedData.note.midi).hex }}
-              >
-                {getNoteColorInfo(selectedData.note.midi).frName} · Corde{' '}
-                {instrument.stringLabels[selectedData.note.string - 1]} · Case{' '}
-                {selectedData.note.fret}
-              </span>
-
-              {/* Alternate String/Fret Positions */}
-              <div className="flex items-center gap-1">
-                <span className="text-slate-500 font-medium">Manche :</span>
-                {getAlternatePositions(selectedData.note.midi, instrument).map((pos) => {
-                  const isCurr =
-                    pos.string === selectedData.note.string &&
-                    pos.fret === selectedData.note.fret;
-                  const occupied = selectedData.beat.notes.some(
-                    (o) => o.id !== selectedData.note.id && o.string === pos.string
-                  );
-                  return (
-                    <button
-                      key={`${pos.string}-${pos.fret}`}
-                      type="button"
-                      disabled={occupied}
-                      onClick={() =>
-                        onUpdateNote(
-                          selectedData.measureIndex,
-                          selectedData.beatIndex,
-                          selectedData.note.id,
-                          (n) => ({ ...n, string: pos.string, fret: pos.fret })
-                        )
-                      }
-                      className={`h-7 px-2 rounded-lg font-mono-tab text-[11px] font-bold border transition-colors cursor-pointer disabled:opacity-30 ${
-                        isCurr
-                          ? 'bg-slate-900 border-slate-900 text-white'
-                          : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      {instrument.stringLabels[pos.string - 1]}·{pos.fret}
-                    </button>
-                  );
-                })}
+          <div className="pt-1.5 mt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* Quick Prev / Next Note Stepper so user can set durations one by one smoothly */}
+              <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5">
+                <button
+                  type="button"
+                  disabled={selectedData.timelineIdx <= 0}
+                  onClick={() => selectTimelineIndex(selectedData.timelineIdx - 1)}
+                  title="Note précédente"
+                  aria-label="Note précédente"
+                  className="w-6 h-6 rounded-md hover:bg-white text-slate-700 disabled:opacity-30 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1 font-mono-tab text-[10px] font-extrabold text-slate-500">
+                  {selectedData.timelineIdx + 1}/{timelineBeats.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={selectedData.timelineIdx >= timelineBeats.length - 1}
+                  onClick={() => selectTimelineIndex(selectedData.timelineIdx + 1)}
+                  title="Note suivante"
+                  aria-label="Note suivante"
+                  className="w-6 h-6 rounded-md hover:bg-white text-slate-700 disabled:opacity-30 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
 
-              {/* Techniques */}
-              <div className="flex items-center gap-1">
-                {TECHNIQUE_CHIPS.map((tc) => {
-                  const active = Boolean(selectedData.note.techniques[tc.key]);
-                  return (
+              {selectedData.note ? (
+                <span
+                  className="px-2 py-0.5 rounded-md font-bold text-white"
+                  style={{ backgroundColor: getNoteColorInfo(selectedData.note.midi).hex }}
+                >
+                  {getNoteColorInfo(selectedData.note.midi).frName} ·{' '}
+                  {instrument.stringLabels[selectedData.note.string - 1]}·{selectedData.note.fret}
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md font-bold bg-amber-100 text-amber-900">
+                  Pause
+                </span>
+              )}
+
+              {/* 1-Tap Duration Editor for BOTH Notes & Silences! */}
+              <div className="flex items-center gap-0.5 bg-sky-50/70 border border-sky-200 rounded-lg p-0.5">
+                <span className="px-1 text-[10px] text-sky-800 font-bold">Durée</span>
+                {BEAT_DURATION_BUTTONS.map((bc) => (
+                  <button
+                    key={bc.value}
+                    type="button"
+                    onClick={() => onUpdateBeatDuration(selectedData.beat.id, bc.value)}
+                    title={bc.title}
+                    className={`h-6 px-1.5 rounded-md font-mono-tab text-[11px] font-extrabold transition-colors cursor-pointer ${
+                      selectedData.beat.duration === bc.value
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-sky-900 hover:bg-sky-100'
+                    }`}
+                  >
+                    {bc.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Direct String & Fret Correction (fix a wrong string or wrong fret number in 1 tap!) */}
+              {selectedData.note && (
+                <>
+                  {/* String Picker: every string on the instrument */}
+                  <div className="flex items-center gap-0.5 bg-slate-100 border border-slate-200 rounded-lg p-0.5">
+                    <span className="px-1 text-[10px] text-slate-600 font-bold">Corde</span>
+                    {instrument.stringLabels.map((lbl, sIdx) => {
+                      const strNum = sIdx + 1;
+                      const isCurr = selectedData.note!.string === strNum;
+                      const occupied = selectedData.beat.notes.some(
+                        (o) => o.id !== selectedData.note!.id && o.string === strNum
+                      );
+                      return (
+                        <button
+                          key={`${lbl}-${strNum}`}
+                          type="button"
+                          disabled={occupied}
+                          onClick={() => {
+                            const fret = Math.min(
+                              instrument.fretCount,
+                              Math.max(0, selectedData.note!.fret)
+                            );
+                            const newMidi = instrument.tuning[sIdx] + fret;
+                            onUpdateNote(
+                              selectedData.measureIndex,
+                              selectedData.beatIndex,
+                              selectedData.note!.id,
+                              (n) => ({
+                                ...n,
+                                string: strNum,
+                                fret,
+                                midi: newMidi,
+                                originalMidi: newMidi,
+                              })
+                            );
+                            onAuditionMidi(newMidi);
+                          }}
+                          className={`h-6 min-w-[24px] px-1.5 rounded-md font-mono-tab text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-30 ${
+                            isCurr
+                              ? 'bg-slate-900 text-white shadow-xs'
+                              : 'text-slate-700 hover:bg-white'
+                          }`}
+                          title={`Déplacer sur la corde ${lbl}`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Fret Number Correction: - [number] + */}
+                  <div className="flex items-center gap-0.5 bg-slate-100 border border-slate-200 rounded-lg p-0.5">
+                    <span className="px-1 text-[10px] text-slate-600 font-bold">Case</span>
                     <button
-                      key={tc.key}
                       type="button"
-                      onClick={() =>
+                      disabled={selectedData.note.fret <= 0}
+                      onClick={() => {
+                        const nextFret = Math.max(0, selectedData.note!.fret - 1);
+                        const newMidi =
+                          instrument.tuning[selectedData.note!.string - 1] + nextFret;
                         onUpdateNote(
                           selectedData.measureIndex,
                           selectedData.beatIndex,
-                          selectedData.note.id,
+                          selectedData.note!.id,
                           (n) => ({
                             ...n,
-                            techniques: { ...n.techniques, [tc.key]: !n.techniques[tc.key] },
+                            fret: nextFret,
+                            midi: newMidi,
+                            originalMidi: newMidi,
                           })
-                        )
-                      }
-                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                        active
-                          ? 'bg-amber-100 border-amber-400 text-amber-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-600'
-                      }`}
+                        );
+                        onAuditionMidi(newMidi);
+                      }}
+                      aria-label="Case précédente"
+                      className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-30 text-slate-800 flex items-center justify-center cursor-pointer"
                     >
-                      {tc.label}
+                      <Minus className="w-3 h-3" />
                     </button>
-                  );
-                })}
+                    <input
+                      type="number"
+                      min={0}
+                      max={instrument.fretCount}
+                      value={selectedData.note.fret}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        if (Number.isNaN(raw)) return;
+                        const nextFret = Math.min(instrument.fretCount, Math.max(0, raw));
+                        const newMidi =
+                          instrument.tuning[selectedData.note!.string - 1] + nextFret;
+                        onUpdateNote(
+                          selectedData.measureIndex,
+                          selectedData.beatIndex,
+                          selectedData.note!.id,
+                          (n) => ({
+                            ...n,
+                            fret: nextFret,
+                            midi: newMidi,
+                            originalMidi: newMidi,
+                          })
+                        );
+                        onAuditionMidi(newMidi);
+                      }}
+                      aria-label="Numéro de case"
+                      className="w-9 h-6 text-center font-mono-tab text-xs font-extrabold text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={selectedData.note.fret >= instrument.fretCount}
+                      onClick={() => {
+                        const nextFret = Math.min(
+                          instrument.fretCount,
+                          selectedData.note!.fret + 1
+                        );
+                        const newMidi =
+                          instrument.tuning[selectedData.note!.string - 1] + nextFret;
+                        onUpdateNote(
+                          selectedData.measureIndex,
+                          selectedData.beatIndex,
+                          selectedData.note!.id,
+                          (n) => ({
+                            ...n,
+                            fret: nextFret,
+                            midi: newMidi,
+                            originalMidi: newMidi,
+                          })
+                        );
+                        onAuditionMidi(newMidi);
+                      }}
+                      aria-label="Case suivante"
+                      className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-30 text-slate-800 flex items-center justify-center cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Insert Silence BEFORE or AFTER this beat (so you can add a pause between two notes!) */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const newRestId = onInsertRestRelative(selectedData.beat.id, 'before');
+                    setSelectedRef({ beatId: newRestId, noteId: null });
+                  }}
+                  title="Insérer un silence juste AVANT cette note"
+                  className="h-7 px-2 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  + Pause avant
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const newRestId = onInsertRestRelative(selectedData.beat.id, 'after');
+                    setSelectedRef({ beatId: newRestId, noteId: null });
+                  }}
+                  title="Insérer un silence juste APRÈS cette note"
+                  className="h-7 px-2 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  + Pause après
+                </button>
               </div>
             </div>
 
@@ -685,7 +924,7 @@ export function LiveTabCanvas({
               <button
                 type="button"
                 onClick={() => {
-                  onDeleteBeat(selectedData.measureIndex, selectedData.beatIndex);
+                  onDeleteBeat(selectedData.beat.id);
                   setSelectedRef(null);
                 }}
                 className="h-7 px-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold cursor-pointer hover:bg-red-100"
