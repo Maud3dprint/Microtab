@@ -114,7 +114,7 @@ export function ProjectsModal({
       backupJson,
       backupFileName,
       'application/json;charset=utf-8',
-      true
+      false
     );
     if (res.ok || !res.cancelled) {
       setBackupNotice(res.message);

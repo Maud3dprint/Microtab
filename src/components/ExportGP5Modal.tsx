@@ -73,13 +73,13 @@ export function ExportGP5Modal({ song, onUpdateMeta, onClose }: ExportGP5ModalPr
     };
   }, [asciiBlobUrl]);
 
-  const handleNativeOrShareGP5 = async () => {
+  const handleNativeSaveGP5 = async (preferShare: boolean) => {
     setStatus(null);
     const res = await saveOrShareFile(
       preview.bytes,
       preview.fileName,
       'application/octet-stream',
-      true
+      preferShare
     );
     if (res.ok) {
       setStatus({ kind: 'success', text: res.message });
@@ -88,13 +88,13 @@ export function ExportGP5Modal({ song, onUpdateMeta, onClose }: ExportGP5ModalPr
     }
   };
 
-  const handleNativeOrShareAscii = async () => {
+  const handleNativeSaveAscii = async () => {
     setStatus(null);
     const res = await saveOrShareFile(
       asciiText,
       asciiFileName,
       'text/plain;charset=utf-8',
-      true
+      false
     );
     if (res.ok) {
       setStatus({ kind: 'success', text: res.message });
@@ -265,13 +265,13 @@ export function ExportGP5Modal({ song, onUpdateMeta, onClose }: ExportGP5ModalPr
           )}
         </div>
 
-        {/* Footer Actions — Real Native <a download> on Web + Native Share/Save on Android/Mobile */}
+        {/* Footer Actions — Direct Download into Téléchargements on Android APK + Native <a download> on Web */}
         <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-1.5">
             {isNativeApk ? (
               <button
                 type="button"
-                onClick={handleNativeOrShareAscii}
+                onClick={handleNativeSaveAscii}
                 className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"
               >
                 <FileText className="w-4 h-4" />
@@ -307,12 +307,12 @@ export function ExportGP5Modal({ song, onUpdateMeta, onClose }: ExportGP5ModalPr
           </div>
 
           <div className="flex items-center gap-2">
-            {shareAvailable && !isNativeApk && (
+            {shareAvailable && (
               <button
                 type="button"
-                onClick={handleNativeOrShareGP5}
+                onClick={() => handleNativeSaveGP5(true)}
                 className="min-h-[42px] px-3.5 rounded-xl border-2 border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
-                title="Envoyer ou enregistrer le fichier .gp5 via le menu de partage du téléphone"
+                title="Partager ou envoyer le fichier .gp5"
               >
                 <Share2 className="w-4 h-4" />
                 <span>Partager</span>
@@ -322,11 +322,11 @@ export function ExportGP5Modal({ song, onUpdateMeta, onClose }: ExportGP5ModalPr
             {isNativeApk ? (
               <button
                 type="button"
-                onClick={handleNativeOrShareGP5}
+                onClick={() => handleNativeSaveGP5(false)}
                 className="min-h-[42px] px-4 sm:px-5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-white text-sm font-bold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>Enregistrer / Partager .gp5</span>
+                <span>Télécharger .gp5</span>
               </button>
             ) : (
               <a

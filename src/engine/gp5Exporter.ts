@@ -568,28 +568,24 @@ export function exportSongToAsciiTab(song: SongProject): string {
   return lines.join('\n');
 }
 
+interface MicroTabAndroidBridge {
+  saveToDownloads?: (base64Data: string, fileName: string, mimeType: string) => string;
+}
+
+interface CapacitorPluginProxy {
+  [method: string]: (options?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+}
+
 interface CapacitorRuntime {
   isNativePlatform?: () => boolean;
-  Plugins?: {
-    Filesystem?: {
-      writeFile: (opts: {
-        path: string;
-        data: string;
-        directory?: string;
-        encoding?: string;
-        recursive?: boolean;
-      }) => Promise<{ uri: string }>;
-    };
-    Share?: {
-      share: (opts: {
-        title?: string;
-        text?: string;
-        url?: string;
-        files?: string[];
-        dialogTitle?: string;
-      }) => Promise<unknown>;
-    };
-  };
+  isPluginAvailable?: (name: string) => boolean;
+  nativePromise?: (
+    pluginName: string,
+    methodName: string,
+    options?: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>;
+  registerPlugin?: (pluginName: string) => CapacitorPluginProxy;
+  Plugins?: Record<string, CapacitorPluginProxy | undefined>;
 }
 
 function getCapacitorRuntime(): CapacitorRuntime | null {
@@ -597,9 +593,52 @@ function getCapacitorRuntime(): CapacitorRuntime | null {
   return win.Capacitor ?? null;
 }
 
+function getMicroTabAndroidBridge(): MicroTabAndroidBridge | null {
+  const win = window as Window & { MicroTabAndroid?: MicroTabAndroidBridge };
+  return win.MicroTabAndroid ?? null;
+}
+
+async function callCapacitorPlugin(
+  pluginName: string,
+  methodName: string,
+  options: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const cap = getCapacitorRuntime();
+  if (!cap) {
+    throw new Error('Capacitor indisponible');
+  }
+  const existing = cap.Plugins?.[pluginName];
+  if (existing && typeof existing[methodName] === 'function') {
+    return existing[methodName](options);
+  }
+  if (typeof cap.nativePromise === 'function') {
+    return cap.nativePromise(pluginName, methodName, options);
+  }
+  if (typeof cap.registerPlugin === 'function') {
+    const proxy = cap.registerPlugin(pluginName);
+    if (proxy && typeof proxy[methodName] === 'function') {
+      return proxy[methodName](options);
+    }
+  }
+  throw new Error(`Plugin ${pluginName} non disponible`);
+}
+
+function hasCapacitorPlugin(pluginName: string): boolean {
+  const cap = getCapacitorRuntime();
+  if (!cap?.isNativePlatform?.()) return false;
+  if (typeof cap.isPluginAvailable === 'function') {
+    try {
+      if (cap.isPluginAvailable(pluginName)) return true;
+    } catch {
+      // Fallback checks below
+    }
+  }
+  return Boolean(cap.Plugins?.[pluginName]);
+}
+
 export function isCapacitorNative(): boolean {
   try {
-    return Boolean(getCapacitorRuntime()?.isNativePlatform?.());
+    return Boolean(getCapacitorRuntime()?.isNativePlatform?.() || getMicroTabAndroidBridge());
   } catch {
     return false;
   }
@@ -626,8 +665,7 @@ export function createDownloadBlob(data: Uint8Array | string, mimeType: string):
 }
 
 export function canUseNativeOrWebShare(fileName: string, mimeType: string): boolean {
-  const cap = getCapacitorRuntime();
-  if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem && cap.Plugins?.Share) {
+  if (hasCapacitorPlugin('Filesystem') && hasCapacitorPlugin('Share')) {
     return true;
   }
   try {
@@ -645,12 +683,15 @@ export function canUseNativeOrWebShare(fileName: string, mimeType: string): bool
 }
 
 export type FileSaveOutcome =
-  | { ok: true; method: 'capacitor' | 'web_share' | 'browser'; message: string }
+  | { ok: true; method: 'android_downloads' | 'capacitor' | 'web_share' | 'browser'; message: string }
   | { ok: false; cancelled?: boolean; message: string };
 
 /**
- * Saves or shares a generated file reliably across Android APK (Capacitor),
- * iOS/Android mobile browsers (Web Share API), and Desktop browsers (Blob download).
+ * Saves or shares a generated file reliably across:
+ * 1) Android APK direct Downloads bridge (MediaStore.Downloads — saves right into Téléchargements!)
+ * 2) Capacitor 6 native Filesystem + Share (via nativePromise/registerPlugin)
+ * 3) Mobile Web Share API (navigator.share with File)
+ * 4) Standard Desktop/Mobile Browser Blob download
  */
 export async function saveOrShareFile(
   data: Uint8Array | string,
@@ -658,50 +699,65 @@ export async function saveOrShareFile(
   mimeType: string,
   preferShare = false
 ): Promise<FileSaveOutcome> {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  const base64Data = bytesToBase64(bytes);
   const blob = createDownloadBlob(data, mimeType);
-  const cap = getCapacitorRuntime();
+  const androidBridge = getMicroTabAndroidBridge();
 
-  // 1. Native Android/iOS APK via Capacitor Filesystem + Share
-  if (cap?.isNativePlatform?.() && cap.Plugins?.Filesystem) {
+  // 1. Direct Android Téléchargements save (MediaStore.Downloads — instant, zero popups!)
+  if (!preferShare && androidBridge && typeof androidBridge.saveToDownloads === 'function') {
     try {
-      const bytes =
-        typeof data === 'string' ? new TextEncoder().encode(data) : data;
-      const base64Data = bytesToBase64(bytes);
+      const result = androidBridge.saveToDownloads(base64Data, fileName, mimeType);
+      if (typeof result === 'string' && result.startsWith('OK:')) {
+        return {
+          ok: true,
+          method: 'android_downloads',
+          message: `Téléchargé dans le dossier Téléchargements : ${fileName}`,
+        };
+      }
+    } catch {
+      // Fall through to Capacitor Filesystem/Share
+    }
+  }
 
-      // Write to app cache for instant native Share/Save sheet
-      const cacheRes = await cap.Plugins.Filesystem.writeFile({
+  // 2. Native Android/iOS APK via Capacitor Filesystem + Share (proper Capacitor 6 bridge!)
+  if (isCapacitorNative() && hasCapacitorPlugin('Filesystem')) {
+    try {
+      const cacheRes = await callCapacitorPlugin('Filesystem', 'writeFile', {
         path: fileName,
         data: base64Data,
         directory: 'CACHE',
         recursive: true,
       });
 
-      // Also attempt saving directly in Documents/MicroTab for easy file manager access
       let savedInDocuments = false;
-      try {
-        await cap.Plugins.Filesystem.writeFile({
-          path: `MicroTab/${fileName}`,
-          data: base64Data,
-          directory: 'DOCUMENTS',
-          recursive: true,
-        });
-        savedInDocuments = true;
-      } catch {
-        // Scoped storage may restrict Documents on some Android versions; Share still works!
+      if (!preferShare) {
+        try {
+          await callCapacitorPlugin('Filesystem', 'writeFile', {
+            path: `MicroTab/${fileName}`,
+            data: base64Data,
+            directory: 'DOCUMENTS',
+            recursive: true,
+          });
+          savedInDocuments = true;
+        } catch {
+          // Scoped storage may restrict Documents; Share dialog below still saves cleanly
+        }
       }
 
-      if (cap.Plugins.Share) {
-        await cap.Plugins.Share.share({
+      const fileUri = typeof cacheRes?.uri === 'string' ? cacheRes.uri : undefined;
+      if (fileUri && hasCapacitorPlugin('Share')) {
+        await callCapacitorPlugin('Share', 'share', {
           title: fileName,
-          files: [cacheRes.uri],
+          files: [fileUri],
           dialogTitle: `Enregistrer ou partager ${fileName}`,
         });
         return {
           ok: true,
           method: 'capacitor',
           message: savedInDocuments
-            ? `Enregistré dans Documents/MicroTab/${fileName} et prêt à partager.`
-            : `Fichier prêt : choisis où enregistrer ${fileName}.`,
+            ? `Enregistré dans Documents/MicroTab/${fileName} et ouvert dans le partage.`
+            : `Fichier prêt : ${fileName}`,
         };
       }
 
@@ -720,7 +776,7 @@ export async function saveOrShareFile(
     }
   }
 
-  // 2. Web Share API with file attachment (works great on Android Chrome, iOS Safari, Samsung Internet)
+  // 3. Web Share API with file attachment (Android Chrome, iOS Safari, Samsung Internet)
   const shouldTryWebShare = preferShare || isCapacitorNative();
   if (
     shouldTryWebShare &&
@@ -747,16 +803,16 @@ export async function saveOrShareFile(
     }
   }
 
-  // If still inside native Android WebView without Filesystem plugin (older APK), explain clearly
-  if (isCapacitorNative() && !cap?.Plugins?.Filesystem) {
+  // 4. Fallback inside Android native WebView if native plugins aren't compiled in yet
+  if (isCapacitorNative() && !androidBridge && !hasCapacitorPlugin('Filesystem')) {
     return {
       ok: false,
       message:
-        'Cette version de l’APK Android bloque les téléchargements directs. Mets à jour l’APK (ou utilise la version web) — tes morceaux restent en mémoire !',
+        'Installe la nouvelle version de l’APK (sans désinstaller celle-ci pour garder tes morceaux) pour activer le téléchargement direct dans Téléchargements.',
     };
   }
 
-  // 3. Standard browser download (long revoke timeout so mobile download managers finish cleanly)
+  // 5. Standard browser download (long revoke timeout so mobile download managers finish cleanly)
   triggerDownload(data, fileName, mimeType);
   return {
     ok: true,
